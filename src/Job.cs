@@ -30,11 +30,14 @@ namespace Brs
         }
 
         // Rinomina atomica nello stesso volume; File.Move fallisce se la destinazione esiste (mai sovrascrivere).
-        public static string Publish(string tempFile, string destination, string baseName)
+        public static string Publish(string tempFile, string destination, string baseName) { return Publish(tempFile, destination, baseName, ".mkv"); }
+
+        // Stessa pubblicazione con estensione scelta (convertitore: .mkv o .mp4).
+        public static string Publish(string tempFile, string destination, string baseName, string ext)
         {
             for (int n = 1; n <= 999; n++)
             {
-                string name = n == 1 ? baseName + ".mkv" : baseName + " (" + n + ").mkv";
+                string name = n == 1 ? baseName + ext : baseName + " (" + n + ")" + ext;
                 string final = Path.Combine(destination, name);
                 if (File.Exists(final) || Directory.Exists(final)) continue;
                 try { File.Move(tempFile, final); return final; }

@@ -232,7 +232,9 @@ namespace BrsTest
     public static partial class Program
     {
         static string Work, RunDir, SrcDir, BuildDir;
-        static int Pass, Fail;
+        static int Pass, Fail, Skipped;
+        class TestSkipped : Exception { public TestSkipped(string m) : base(m) { } }
+        static void Skip(string why) { throw new TestSkipped(why); }
         static readonly List<Dictionary<string, object>> Results = new List<Dictionary<string, object>>();
 
         class TestFailed : Exception { public TestFailed(string m) : base(m) { } }
@@ -1070,7 +1072,10 @@ namespace BrsTest
                     string fn = Path.GetFileName(f);
                     bool ffFile = fn == "Ffmpeg.cs" || fn == "Ac3Track.cs" || fn == "Ac3Ita.cs" || fn == "DtsProva.cs";
                     bool ffOk = fn == "Ffmpeg.cs" && (l.Contains("DllImport(AVCODEC") || l.Contains("DllImport(AVUTIL") || l.Contains("DllImport(AVFILTER") || l.Contains("DllImport(SWRESAMPLE"));
-                    if (l.Contains("DllImport") && !l.Contains("kernel32.dll") && !ffOk) hits.Add(Path.GetFileName(f) + ":" + (i + 1) + " DllImport non kernel32");
+                    // Media Foundation (componente di Windows, System32): ammessa solo in MediaFoundation.cs
+                    bool mfOk = fn == "MediaFoundation.cs" && (l.Contains("DllImport(MFPLAT") || l.Contains("DllImport(MFRW"));
+                    if (l.Contains("DllImport") && !l.Contains("kernel32.dll") && !ffOk && !mfOk) hits.Add(Path.GetFileName(f) + ":" + (i + 1) + " DllImport non kernel32");
+                    if (fn != "MediaFoundation.cs" && (l.IndexOf("mfplat", StringComparison.OrdinalIgnoreCase) >= 0 || l.IndexOf("mfreadwrite", StringComparison.OrdinalIgnoreCase) >= 0)) hits.Add(fn + ":" + (i + 1) + " Media Foundation fuori da MediaFoundation.cs");
                     if (!ffFile && (l.Contains("avcodec") || l.Contains("avfilter") || l.Contains("avutil"))) hits.Add(fn + ":" + (i + 1) + " FFmpeg fuori dal modulo della traccia AC-3 (Ffmpeg.cs / Ac3Track.cs)");
                 }
             }
@@ -1309,21 +1314,24 @@ namespace BrsTest
                 Kv("copia-nas-nomi-report-lunghi", T_CopyReportName),
                 Kv("exe-apertura-smoke", T_SmokeExe),
             };
+            tests.AddRange(ConvTests());
             foreach (var t in tests)
             {
                 if (only != null && !only.Split(',').Contains(t.Key)) continue;
                 Stopwatch sw = Stopwatch.StartNew();
-                string err = null;
+                string err = null, skip = null;
                 try { t.Value(t.Key); }
+                catch (TestSkipped ex) { skip = ex.Message; }
                 catch (Exception ex) { err = ex is TestFailed ? ex.Message : ex.ToString(); }
                 sw.Stop();
-                if (err == null) Pass++; else Fail++;
-                Console.WriteLine((err == null ? "PASS " : "FAIL ") + t.Key + " (" + sw.ElapsedMilliseconds + " ms)" + (err == null ? "" : "\n     " + err));
-                Results.Add(new Dictionary<string, object> { { "Test", t.Key }, { "Esito", err == null ? "PASS" : "FAIL" }, { "Ms", sw.ElapsedMilliseconds }, { "Dettaglio", err ?? "" } });
+                string outcome = skip != null ? "SKIP" : err == null ? "PASS" : "FAIL";
+                if (skip != null) Skipped++; else if (err == null) Pass++; else Fail++;
+                Console.WriteLine(outcome + " " + t.Key + " (" + sw.ElapsedMilliseconds + " ms)" + (skip != null ? "\n     " + skip : err == null ? "" : "\n     " + err));
+                Results.Add(new Dictionary<string, object> { { "Test", t.Key }, { "Esito", outcome }, { "Ms", sw.ElapsedMilliseconds }, { "Dettaglio", err ?? skip ?? "" } });
             }
             Console.WriteLine();
-            Console.WriteLine("Totale " + (Pass + Fail) + ": " + Pass + " PASS, " + Fail + " FAIL");
-            Dictionary<string, object> sum = new Dictionary<string, object> { { "Data", DateTime.Now.ToString("s") }, { "Build", BuildDir }, { "Totale", Pass + Fail }, { "Pass", Pass }, { "Fail", Fail }, { "Test", Results } };
+            Console.WriteLine("Totale " + (Pass + Fail + Skipped) + ": " + Pass + " PASS, " + Fail + " FAIL, " + Skipped + " SKIP (saltati: NON contano come superati)");
+            Dictionary<string, object> sum = new Dictionary<string, object> { { "Data", DateTime.Now.ToString("s") }, { "Build", BuildDir }, { "Totale", Pass + Fail + Skipped }, { "Pass", Pass }, { "Fail", Fail }, { "Skip", Skipped }, { "Test", Results } };
             File.WriteAllText(Path.Combine(Work, "ultimo-risultati.json"), Json.Write(sum), new UTF8Encoding(true));
             if (!keep && Fail == 0) { try { Directory.Delete(RunDir, true); } catch { } }
             return Fail == 0 ? 0 : 1;

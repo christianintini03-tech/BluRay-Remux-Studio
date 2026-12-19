@@ -24,15 +24,15 @@ if exist "%OUT%" (
 )
 mkdir "%OUT%\tests"
 mkdir "%OUT%\strumenti"
-set CORE=src\Common.cs src\CopyCheck.cs src\Model.cs src\Disc.cs src\Bits.cs src\Ts.cs src\Codecs.cs src\MkvWriter.cs src\MkvReader.cs src\Digest.cs src\Remux.cs src\Analyzer.cs src\DoviDerivation.cs src\Compat.cs src\Verify.cs src\Job.cs src\Ffmpeg.cs src\Ac3Track.cs
+set CORE=src\Common.cs src\CopyCheck.cs src\Model.cs src\Disc.cs src\Bits.cs src\Ts.cs src\Codecs.cs src\MkvWriter.cs src\MkvReader.cs src\Digest.cs src\Remux.cs src\Analyzer.cs src\DoviDerivation.cs src\Compat.cs src\Verify.cs src\Job.cs src\Ffmpeg.cs src\Ac3Track.cs src\MediaFoundation.cs src\ConvMedia.cs src\ConvIso.cs src\ConvMkvIn.cs src\ConvMp4Out.cs src\ConvJob.cs src\ConvTranscode.cs
 set "REFS=/r:System.dll /r:System.Core.dll /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll"
 
 echo [1/3] BluRayRemuxStudio.exe
-"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 /codepage:65001 %REFS% /out:"%OUT%\BluRayRemuxStudio.exe" %CORE% src\MainForm.cs src\Program.cs
+"%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 /codepage:65001 %REFS% /out:"%OUT%\BluRayRemuxStudio.exe" %CORE% src\MainForm.cs src\ConvPanel.cs src\Program.cs
 if errorlevel 1 (popd & exit /b 1)
 
 echo [2/3] suite di test (tests\BrsAutoTests.exe)
-"%CSC%" /nologo /target:exe /optimize+ /warn:4 /codepage:65001 %REFS% /out:"%OUT%\tests\BrsAutoTests.exe" %CORE% src\MainForm.cs tests\Synth.cs tests\Tests.cs tests\TestsAc3.cs tests\TestsCopy.cs
+"%CSC%" /nologo /target:exe /optimize+ /warn:4 /codepage:65001 %REFS% /out:"%OUT%\tests\BrsAutoTests.exe" %CORE% src\MainForm.cs src\ConvPanel.cs tests\Synth.cs tests\Tests.cs tests\TestsAc3.cs tests\TestsCopy.cs tests\SynthMedia.cs tests\TestsConvert.cs
 if errorlevel 1 (popd & exit /b 1)
 
 echo [3/3] diagnosi ed estratto di collaudo (strumenti\BrsDiagnosi.exe, con la prova AC-3 su DLL FFmpeg LGPL)

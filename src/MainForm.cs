@@ -46,6 +46,13 @@ namespace Brs
         public List<string> SilentMessages;
         public Func<string, bool> SilentAnswer;
 
+        public TabControl Tabs;
+        public ConvPanel Converter;
+        internal void InfoPublic(string m) { Info(m); }
+        internal void ErrorPublic(string m) { Error(m); }
+        internal bool AskPublic(string m) { return Ask(m); }
+        internal void ShowTextPublic(string title, string text) { ShowText(title, text); }
+
         public bool IsBusy { get { return worker != null; } }
         public string StatusText { get { return statusLabel.Text; } }
 
@@ -108,7 +115,7 @@ namespace Brs
             BtnFfUser = new Button(); BtnFfUser.AutoSize = true; BtnFfUser.Text = "DLL FFmpeg sostituite…";
             BtnFfUser.Click += delegate { ChooseUserDlls(null); };
             rm.Controls.Add(ChkAc3Ita); rm.Controls.Add(LblAc3); rm.Controls.Add(BtnFfUser); rm.SetFlowBreak(BtnFfUser, true);
-            LblTvPreset = NewLabel("Massima compatibilità TV (MP4 H.264 SDR, AAC stereo): NON disponibile in questa build"); LblTvPreset.ForeColor = SystemColors.GrayText;
+            LblTvPreset = NewLabel("Massima compatibilità TV da disco Blu-ray (HEVC/HDR → H.264 SDR): NON disponibile. Per file video SDR: scheda \"Converti file video\" → MP4 compatibile"); LblTvPreset.ForeColor = SystemColors.GrayText;
             new ToolTip().SetToolTip(LblTvPreset, Compat.TvPresetUnavailable); rm.Controls.Add(LblTvPreset);
             root.Controls.Add(rm);
 
@@ -126,7 +133,13 @@ namespace Brs
             LogBox = new TextBox(); LogBox.Dock = DockStyle.Fill; LogBox.Multiline = true; LogBox.ReadOnly = true; LogBox.ScrollBars = ScrollBars.Vertical; LogBox.Font = new Font("Consolas", 8.5f);
             GroupBox g3 = new GroupBox(); g3.Text = "Registro"; g3.Dock = DockStyle.Fill; g3.Controls.Add(LogBox);
             root.Controls.Add(g3);
-            Controls.Add(root);
+            // Due sezioni separate: dischi Blu-ray (flusso originale invariato) e conversione di singoli file video.
+            Tabs = new TabControl(); Tabs.Dock = DockStyle.Fill;
+            TabPage tpDisc = new TabPage("Blu-ray (BDMV)"); tpDisc.Controls.Add(root);
+            TabPage tpConv = new TabPage("Converti file video");
+            Converter = new ConvPanel(this); tpConv.Controls.Add(Converter);
+            Tabs.TabPages.Add(tpDisc); Tabs.TabPages.Add(tpConv);
+            Controls.Add(Tabs);
 
             BtnBrowseSource.Click += delegate { using (FolderBrowserDialog d = new FolderBrowserDialog()) { d.Description = "Cartella del disco (che contiene BDMV) o cartella BDMV"; if (d.ShowDialog(this) == DialogResult.OK) TxtSource.Text = d.SelectedPath; } };
             BtnDest.Click += delegate { using (FolderBrowserDialog d = new FolderBrowserDialog()) { d.Description = "Cartella di destinazione del file MKV"; if (d.ShowDialog(this) == DialogResult.OK) TxtDest.Text = d.SelectedPath; } };
@@ -509,8 +522,11 @@ namespace Brs
 
         void OnClosing(object sender, FormClosingEventArgs e)
         {
-            if (!IsBusy) return;
+            bool conv = Converter != null && Converter.IsBusy;
+            if (!IsBusy && !conv) return;
             if (!Ask("Un'operazione e' in corso. Annullarla e chiudere?")) { e.Cancel = true; return; }
+            if (conv) Converter.CancelAndWait(15000);
+            if (!IsBusy) return;
             cancel.Cancel();
             Thread w = worker;
             if (w != null) w.Join(15000);

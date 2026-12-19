@@ -14,11 +14,22 @@ Un remux non comprime il video, quindi il file può restare grande. La modalità
 
 ## Come si usa
 
-1. Scarica lo **[ZIP portatile per Windows 11 x64](../../releases/download/v0.1.0/BluRayRemuxStudio-win-x64-portatile.zip)**, estrai tutta la cartella e apri `BluRayRemuxStudio.exe`.
+1. Scarica lo **[ZIP portatile per Windows 11 x64](../../releases/download/v0.3.0-beta.1/BluRayRemuxStudio-win-x64-beta-multiformato.zip)**, estrai tutta la cartella e apri `BluRayRemuxStudio.exe`.
 2. Seleziona la cartella Blu-ray (quella che contiene `BDMV`) e il titolo da salvare.
 3. Scegli modalità e destinazione, quindi avvia. Il programma non sovrascrive i file esistenti.
 
-Non serve installare FFmpeg o MakeMKV. Lo ZIP contiene quello che serve e funziona offline. La build è stata provata anche in Windows Sandbox senza rete. L'eseguibile non è firmato: non disattivare le protezioni di Windows. Le note e il checksum sono nella [pagina della release](../../releases/tag/v0.1.0).
+Non serve installare FFmpeg o MakeMKV. Lo ZIP contiene quello che serve e funziona offline. Questa beta è stata collaudata su Windows 11 x64; non è stata provata su TV o telefoni. L'eseguibile non è firmato: non disattivare le protezioni di Windows. Le note e il checksum sono nella [pagina della release](../../releases/tag/v0.3.0-beta.1).
+
+## Converti file video (anteprima di sviluppo)
+
+La scheda **Converti file video** lavora su un singolo file non cifrato: MKV, MP4, MOV, WebM, TS/M2TS e AVI, riconosciuti dal contenuto. Ha tre preset:
+
+- **Copia senza perdita → MKV** e **Copia senza perdita → MP4** cambiano solo il contenitore, senza ricodifica. In MP4 passano solo le tracce compatibili.
+- **MP4 compatibile** ricodifica in H.264 + AAC stereo, fino a 1080p, per TV, telefono e PC. Usa i componenti multimediali già presenti in Windows (Media Foundation), senza nulla da installare.
+
+Prima di scrivere il programma mostra cosa non verrebbe trasferito e chiede conferma. I video HDR non vengono convertiti in SDR. Il file viene verificato e pubblicato senza sovrascrivere nulla.
+
+Istruzioni, riga di comando (`--converti`, `--analizza-file`), formati provati e formati non implementati: [CONVERTITORE-FORMATI.md](CONVERTITORE-FORMATI.md).
 
 ## Verifica una copia sul NAS (anteprima di sviluppo)
 

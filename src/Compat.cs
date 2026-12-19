@@ -18,15 +18,17 @@ namespace Brs
     public static class Compat
     {
 
-        // Preset "Massima compatibilita' TV" (MP4, H.264 8 bit 4:2:0 fino a 1080p, SDR BT.709 con tone mapping, AAC-LC stereo):
-        // NON implementato. Richiede una vera conversione che questa build non sa fare con il solo pacchetto offline.
+        // Preset "Massima compatibilita' TV" per i DISCHI Blu-ray (HEVC/HDR -> H.264 SDR con tone mapping): NON implementato.
+        // Per singoli file video SDR esiste il preset "MP4 compatibile" della scheda "Converti file video" (Media Foundation).
         public const string TvPresetUnavailable =
-            "Massima compatibilita' TV: NON disponibile in questa build (non e' mostrato alcun comando che la esegua).\n" +
-            "Servirebbero, integrati nel pacchetto: decodifica HEVC Main10 4K (e del solo base layer per il Dolby Vision), " +
-            "tone mapping HDR10 (PQ BT.2020) -> SDR BT.709 corretto, ridimensionamento a 1080p, codifica H.264 8 bit 4:2:0; " +
-            "decodifica audio DTS-HD MA / TrueHD / AC-3 con downmix stereo e codifica AAC-LC; contenitore MP4. " +
-            "Nessuno di questi componenti e' incluso e non e' consentito scaricarli; i componenti multimediali di Windows " +
-            "non sono stati verificati come presenti su un Windows 11 pulito e non vengono usati. I sottotitoli PGS sono immagini: SRT solo con OCR, che non viene fatto.";
+            "Massima compatibilita' TV da disco Blu-ray: NON disponibile in questa sezione (non e' mostrato alcun comando che la esegua).\n" +
+            "Per un disco UHD servirebbero: decodifica HEVC Main10 4K (e del solo base layer per il Dolby Vision), " +
+            "tone mapping HDR10 (PQ BT.2020) -> SDR BT.709 corretto, decodifica DTS-HD MA / TrueHD con downmix stereo. " +
+            "Nessuno di questi componenti e' incluso e non e' consentito scaricarli.\n" +
+            "Per FILE VIDEO SDR (MKV, MP4, MOV, TS/M2TS, AVI...) usa la scheda \"Converti file video\" -> \"MP4 compatibile\": " +
+            "ricodifica H.264 + AAC stereo fino a 1080p con i componenti multimediali gia' presenti in Windows (Media Foundation), " +
+            "verificati all'avvio; se mancano il preset resta disattivato. Gli HDR non vengono convertiti in SDR (bloccati, mai in silenzio). " +
+            "I sottotitoli PGS sono immagini: SRT solo con OCR, che non viene fatto.";
         public static readonly string[] Sources =
         {
             "[JF-CODEC] Jellyfin, Codec Support: https://jellyfin.org/docs/general/clients/codec-support/",

@@ -59,6 +59,8 @@ namespace Brs
         public bool Default, Forced;
         public ulong DefaultDurationNs;
         public int Width, Height;
+        public int DisplayWidth, DisplayHeight;   // convertitore: aspetto di visualizzazione (0 = come i pixel)
+        public ulong CodecDelayNs, SeekPreRollNs;
         public double SampleRate;
         public int Channels, BitDepth;
         // Colore / HDR10
@@ -84,6 +86,9 @@ namespace Brs
         public int VideoTrack = -1;
         public long ClusterMaxBytes = 32L << 20;
         public long ClusterMinMs = 1000;
+        // Convertitore: nomi e lingua dei capitoli (null = "Capitolo NN", italiano, come per i dischi).
+        public List<string> ChapterNames;
+        public string ChapterLang;
 
         public MkvWriter(string path) { _fs = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 4 << 20); }
 
@@ -133,8 +138,8 @@ namespace Brs
                     Ebml.UInt(at, 0x73C4, NewUid());
                     Ebml.UInt(at, 0x91, (ulong)Math.Round(chaptersSec[i] * 1000.0) * 1000000UL);
                     MemoryStream disp = new MemoryStream();
-                    Ebml.Str(disp, 0x85, "Capitolo " + (i + 1).ToString("00"));
-                    Ebml.Str(disp, 0x437C, "ita");
+                    Ebml.Str(disp, 0x85, ChapterNames != null && i < ChapterNames.Count && !string.IsNullOrEmpty(ChapterNames[i]) ? ChapterNames[i] : "Capitolo " + (i + 1).ToString("00"));
+                    Ebml.Str(disp, 0x437C, ChapterLang ?? "ita");
                     Ebml.Master(at, 0x80, disp);
                     Ebml.Master(ed, 0xB6, at);
                 }
@@ -167,6 +172,8 @@ namespace Brs
             Ebml.Str(m, 0x86, t.CodecId);
             if (t.CodecPrivate != null && t.CodecPrivate.Length > 0) Ebml.Bin(m, 0x63A2, t.CodecPrivate);
             if (t.DefaultDurationNs > 0) Ebml.UInt(m, 0x23E383, t.DefaultDurationNs);
+            if (t.CodecDelayNs > 0) Ebml.UInt(m, 0x56AA, t.CodecDelayNs);
+            if (t.SeekPreRollNs > 0) Ebml.UInt(m, 0x56BB, t.SeekPreRollNs);
             if (t.DoviRecord != null)
             {
                 MemoryStream bam = new MemoryStream();
@@ -179,6 +186,7 @@ namespace Brs
             {
                 MemoryStream v = new MemoryStream();
                 Ebml.UInt(v, 0xB0, (ulong)t.Width); Ebml.UInt(v, 0xBA, (ulong)t.Height);
+                if (t.DisplayWidth > 0 && t.DisplayHeight > 0 && (t.DisplayWidth != t.Width || t.DisplayHeight != t.Height)) { Ebml.UInt(v, 0x54B0, (ulong)t.DisplayWidth); Ebml.UInt(v, 0x54BA, (ulong)t.DisplayHeight); }
                 MemoryStream c = new MemoryStream();
                 if (t.Matrix >= 0) Ebml.UInt(c, 0x55B1, (ulong)t.Matrix);
                 if (t.BitsPerChannel > 0) Ebml.UInt(c, 0x55B2, (ulong)t.BitsPerChannel);
@@ -242,6 +250,30 @@ namespace Brs
             _cluster.WriteByte((byte)(r >> 8)); _cluster.WriteByte((byte)r);
             _cluster.WriteByte((byte)(key ? 0x80 : 0x00));
             _cluster.Write(data, 0, data.Length);
+            Blocks++;
+            if (tsMs + durMs > _maxEndMs) _maxEndMs = tsMs + durMs;
+        }
+
+        // Convertitore: BlockGroup con BlockDuration (sottotitoli di testo, che senza durata resterebbero a schermo).
+        public void WriteGroup(int track, long tsMs, byte[] data, long durMs)
+        {
+            if (_cluster == null || tsMs - _clusterTs > 32000 || tsMs - _clusterTs < -32000 || _cluster.Length + data.Length > ClusterMaxBytes)
+            {
+                FlushCluster();
+                _clusterTs = Math.Max(0, tsMs);
+                _clusterPos = _fs.Position - _segData;
+                _cluster = new MemoryStream(1 << 20);
+                Ebml.UInt(_cluster, 0xE7, (ulong)_clusterTs);
+            }
+            long r = tsMs - _clusterTs;
+            if (r > 32767 || r < -32768) throw new InvalidOperationException("Timestamp relativo fuori intervallo (" + tsMs + " ms)");
+            MemoryStream blk = new MemoryStream();
+            blk.WriteByte((byte)(0x80 | track)); blk.WriteByte((byte)(r >> 8)); blk.WriteByte((byte)r); blk.WriteByte(0);
+            blk.Write(data, 0, data.Length);
+            MemoryStream g = new MemoryStream();
+            Ebml.Bin(g, 0xA1, blk.ToArray());
+            Ebml.UInt(g, 0x9B, (ulong)Math.Max(0, durMs));
+            Ebml.Master(_cluster, 0xA0, g);
             Blocks++;
             if (tsMs + durMs > _maxEndMs) _maxEndMs = tsMs + durMs;
         }
