@@ -25,6 +25,16 @@ namespace Brs
         [STAThread]
         static int Main(string[] args)
         {
+            // Modalità senza interfaccia: utile per verifiche dopo la copia sul NAS.
+            // Non caricare impostazioni o DLL dei codec, non creare file e non aprire finestre.
+            if (args.Length > 0 && args[0] == "--verifica-copia")
+            {
+                if (args.Length != 3) { Console.Error.WriteLine("Uso: BluRayRemuxStudio.exe --verifica-copia <report.json|report.txt> <copia.mkv>"); return 2; }
+                CopyResult result = CopyCheck.Run(args[1], args[2], null, null);
+                Console.WriteLine(result.Message);
+                if (result.Details.Length > 0) Console.WriteLine(result.Details);
+                return result.ExitCode;
+            }
             string settingsPath = Settings.DefaultPath, smokeOut = null, ffUser = null;
             for (int i = 0; i < args.Length; i++)
             {
@@ -62,7 +72,7 @@ namespace Brs
                         string info = "";
                         f.Shown += delegate
                         {
-                            info = "SMOKE OK titolo=\"" + f.Text + "\" pulsanti_avvio=" + (f.BtnStart != null) + " visibile=" + f.Visible + " 64bit=" + Environment.Is64BitProcess;
+                            info = "SMOKE OK titolo=\"" + f.Text + "\" pulsanti_avvio=" + (f.BtnStart != null) + " visibile=" + f.Visible + " 64bit=" + Environment.Is64BitProcess + " verifica_copia=" + (f.BtnVerifyCopy != null && f.BtnVerifyCopy.Enabled);
                             string ffw; bool ffok = FfLib.Ensure(out ffw);
                             info += " ac3_default_spenta=" + !f.ChkAc3Ita.Checked + " librerie_ac3=" + (ffok ? "OK " + FfLib.Dir : "NO (" + ffw + ")") + " sostituite=" + FfLib.UsingUserDlls + " versione=" + FfLib.Version + " licenza=" + FfLib.License;
                             f.Close();

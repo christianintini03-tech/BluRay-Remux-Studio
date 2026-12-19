@@ -938,6 +938,15 @@ namespace BrsTest
                 Ok(f.CuePoints >= f.Clusters && f.Clusters > 100, "cues e cluster presenti anche oltre 4 GiB: " + f.CuePoints + " / " + f.Clusters);
                 Ok(f.MaxCuePosition > (1L << 32), "almeno un cue punta oltre 4 GiB: " + f.MaxCuePosition);
                 Eq((long)(blocks * 32), (long)Math.Round(f.DurationMs), "durata");
+                // Verifica end-to-end del confronto copie oltre la barriera dei 4 GiB, senza creare un secondo file enorme.
+                JobResult report = new JobResult {
+                    JobId = Guid.NewGuid().ToString("N"), Title = "Fixture 4 GiB", Published = true, Status = "Verificato",
+                    FinalPath = path, OutputSha256 = f.Sha256, OutputBytes = len
+                };
+                Jobs.WriteReport(NewSettings(d), report);
+                long finalRead = 0;
+                CopyResult copy = CopyCheck.Compare(report.ReportJson, path, null, (done, total) => finalRead = done);
+                Ok(copy.Status == CopyStatus.Identical && finalRead == len, "controllo copia completo oltre 4 GiB");
             }
             finally { try { if (File.Exists(path)) File.Delete(path); } catch { } }   // file creato dal test stesso: 4 GiB non restano su disco
         }
@@ -1229,6 +1238,13 @@ namespace BrsTest
                 Kv("ac3-dv-ricavato", T_Ac3DerivedDv),
                 Kv("ac3-dts-non-decodificabile", T_Ac3BadDts),
                 Kv("ac3-dll-sostituite", T_Ac3UserDlls),
+                Kv("copia-nas-report-conversione", T_CopyArchive),
+                Kv("copia-nas-dimensione-contenuto", T_CopyMismatch),
+                Kv("copia-nas-report-rifiutati", T_CopyReportsRejected),
+                Kv("copia-nas-progresso-annulla", T_CopyCancelProgress),
+                Kv("copia-nas-finestra-archivio-dv", T_CopyFromUi),
+                Kv("copia-nas-exe-portatile", T_CopyExe),
+                Kv("copia-nas-nomi-report-lunghi", T_CopyReportName),
                 Kv("exe-apertura-smoke", T_SmokeExe),
             };
             foreach (var t in tests)

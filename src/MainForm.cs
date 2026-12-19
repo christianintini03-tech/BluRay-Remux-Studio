@@ -19,7 +19,9 @@ namespace Brs
         public JobResult LastResult;
 
         public TextBox TxtSource, TxtDest, TxtName, Details, LogBox;
-        public Button BtnBrowseSource, BtnAnalyze, BtnDest, BtnStart, BtnCancel, BtnReport, BtnDiag;
+        public Button BtnBrowseSource, BtnAnalyze, BtnDest, BtnStart, BtnCancel, BtnReport, BtnDiag, BtnVerifyCopy;
+        internal Func<string[]> PickCopyFiles;
+        internal CopyResult LastCopyCheck;
         public ListView Titles;
         public RadioButton RbArchive, RbJellyfin;
         public CheckBox ChkUnverified, ChkAc3Ita;
@@ -110,10 +112,12 @@ namespace Brs
             new ToolTip().SetToolTip(LblTvPreset, Compat.TvPresetUnavailable); rm.Controls.Add(LblTvPreset);
             root.Controls.Add(rm);
 
-            FlowLayoutPanel r4 = new FlowLayoutPanel(); r4.AutoSize = true; r4.Dock = DockStyle.Fill; r4.WrapContents = false;
+            FlowLayoutPanel r4 = new FlowLayoutPanel(); r4.AutoSize = true; r4.Dock = DockStyle.Fill; r4.WrapContents = true;
             BtnStart = NewButton("4. Avvia remux e verifica", 200); BtnCancel = NewButton("Annulla", 100); BtnReport = NewButton("Mostra report", 120); BtnDiag = NewButton("Diagnostica", 110);
-            Progress = new ProgressBar(); Progress.Width = 300; Progress.Height = 22; Progress.Margin = new Padding(10, 6, 3, 3);
-            r4.Controls.Add(BtnStart); r4.Controls.Add(BtnCancel); r4.Controls.Add(BtnReport); r4.Controls.Add(BtnDiag); r4.Controls.Add(Progress);
+            BtnVerifyCopy = NewButton("Verifica copia MKV...", 150);
+            PickCopyFiles = ChooseCopyFiles;
+            Progress = new ProgressBar(); Progress.Width = 210; Progress.Height = 22; Progress.Margin = new Padding(10, 6, 3, 3);
+            r4.Controls.Add(BtnStart); r4.Controls.Add(BtnCancel); r4.Controls.Add(BtnReport); r4.Controls.Add(BtnVerifyCopy); r4.Controls.Add(BtnDiag); r4.Controls.Add(Progress);
             root.Controls.Add(r4);
 
             statusLabel = new Label(); statusLabel.AutoSize = true; statusLabel.Text = "Pronto. Motore integrato: nessun programma esterno richiesto."; statusLabel.Margin = new Padding(6, 4, 3, 4);
@@ -131,6 +135,17 @@ namespace Brs
             BtnCancel.Click += delegate { if (cancel != null) { cancel.Cancel(); statusLabel.Text = "Annullamento in corso..."; } };
             BtnReport.Click += delegate { if (LastResult != null && File.Exists(LastResult.ReportTxt)) ShowText("Report", File.ReadAllText(LastResult.ReportTxt, Encoding.UTF8)); else Info("Nessun report disponibile."); };
             BtnDiag.Click += delegate { ShowText("Diagnostica", DiagnosticText()); };
+            BtnVerifyCopy.Click += delegate
+            {
+                if (IsBusy) return;
+                string[] files = PickCopyFiles();
+                if (files != null)
+                {
+                    LastCopyCheck = null;
+                    statusLabel.Text = "Verifica copia MKV...";
+                    StartWorker("verifica-copia", (c, st) => CopyCheck.Run(files[0], files[1], c, st));
+                }
+            };
             Titles.SelectedIndexChanged += delegate { FillCompatTracks(SelectedTitle); RefreshDetails(); UpdateAc3(); UpdateButtons(); };
             ChkAc3Ita.CheckedChanged += delegate { RefreshDetails(); };
             RbJellyfin.CheckedChanged += delegate { RefreshDetails(); UpdateAc3(); UpdateButtons(); };
@@ -156,6 +171,26 @@ namespace Brs
             TextBox t = new TextBox(); t.Dock = DockStyle.Fill; t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Both; t.WordWrap = false; t.Font = new Font("Consolas", 9f); t.Text = text;
             f.Controls.Add(t);
             f.ShowDialog(this);
+        }
+
+        string[] ChooseCopyFiles()
+        {
+            using (OpenFileDialog report = new OpenFileDialog())
+            using (OpenFileDialog file = new OpenFileDialog())
+            {
+                report.Title = "1 di 2: scegli il report originale della conversione";
+                report.Filter = "Report della conversione (*.json;*.txt)|*.json;*.txt";
+                report.RestoreDirectory = true;
+                string prior = LastResult == null ? "" : LastResult.ReportJson;
+                if (!string.IsNullOrEmpty(prior)) { report.InitialDirectory = Path.GetDirectoryName(prior); report.FileName = Path.GetFileName(prior); }
+                else report.InitialDirectory = string.IsNullOrEmpty(Settings.ReportsDir) ? Path.Combine(Brs.Settings.DataDir, "reports") : Settings.ReportsDir;
+                if (report.ShowDialog(this) != DialogResult.OK) return null;
+                file.Title = "2 di 2: scegli la copia MKV da confrontare (locale o sul NAS)";
+                file.Filter = "Video Matroska (*.mkv)|*.mkv";
+                file.RestoreDirectory = true;
+                if (file.ShowDialog(this) != DialogResult.OK) return null;
+                return new string[] { report.FileName, file.FileName };
+            }
         }
 
         public string DiagnosticText()
@@ -280,6 +315,7 @@ namespace Brs
             BtnAnalyze.Enabled = !b; BtnBrowseSource.Enabled = !b; BtnDest.Enabled = !b;
             BtnStart.Enabled = !b && SelectedTitle != null;
             BtnCancel.Enabled = b;
+            BtnVerifyCopy.Enabled = !b;
             BtnReport.Enabled = !b && LastResult != null;
             UpdateAc3();
         }
@@ -438,15 +474,32 @@ namespace Brs
                 int n = Analysis == null ? 0 : Analysis.Sources.Sum(x => x.Titles.Count);
                 statusLabel.Text = cancel != null && cancel.IsCancelled ? "Analisi annullata" : "Analisi completata: " + n + " titoli. Scegli il titolo da archiviare.";
             }
+            else if (kind == "verifica-copia")
+            {
+                LastCopyCheck = (CopyResult)workerResult;
+                statusLabel.Text = LastCopyCheck.Message;
+                LogBox.AppendText(LastCopyCheck.Message + Environment.NewLine);
+                if (LastCopyCheck.Details.Length > 0) LogBox.AppendText(LastCopyCheck.Details + Environment.NewLine);
+                if (LastCopyCheck.Status == CopyStatus.Identical) Info(LastCopyCheck.Message);
+                else if (LastCopyCheck.Status != CopyStatus.Cancelled) Error(LastCopyCheck.Message);
+            }
             else if (kind == "job")
             {
                 LastResult = workerResult as JobResult;
                 if (LastResult != null)
                 {
-                    statusLabel.Text = "Esito: " + LastResult.Status + (LastResult.Published ? " - pubblicato " + LastResult.FinalPath : " - nessun file pubblicato");
-                    string msg = "Esito: " + LastResult.Status + Environment.NewLine + (LastResult.Published ? "File: " + LastResult.FinalPath : "Nessun file pubblicato.");
+                    string saved = LastResult.Published ? "File pubblicato: " + LastResult.FinalPath :
+                        LastResult.UnverifiedPath.Length > 0 ? "Copia NON VERIFICATA salvata in: " + LastResult.UnverifiedPath : "Nessun file pubblicato.";
+                    statusLabel.Text = "Esito: " + LastResult.Status + " - " + saved;
+                    string msg = "Esito: " + LastResult.Status + Environment.NewLine + saved;
                     if (LastResult.Reasons.Count > 0) msg += Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, LastResult.Reasons.Take(12).ToArray());
-                    if (LastResult.Published) Info(msg); else Error(msg);
+                    if (LastResult.Published) Info(msg);
+                    else if (LastResult.UnverifiedPath.Length > 0)
+                    {
+                        if (SilentMessages != null) SilentMessages.Add("AVVISO: " + msg);
+                        else MessageBox.Show(this, msg, "BluRay Remux Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                    else Error(msg);
                 }
             }
             Progress.Value = 0;

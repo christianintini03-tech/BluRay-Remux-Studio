@@ -243,8 +243,16 @@ namespace Brs
         public static void WriteReport(Settings s, JobResult R)
         {
             string dir = s.GetReportsDir();
-            string b = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + PathUtil.SafeFileName(R.Title) + "-" + R.JobId.Substring(0, 8);
-            if (b.Length > 150) b = b.Substring(0, 150);
+            // Non troncare il suffisso univoco: due titoli lunghi non devono sovrascrivere il report usato per la verifica copia.
+            string stem = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + PathUtil.SafeFileName(R.Title);
+            string suffix = "-" + R.JobId.Substring(0, 8);
+            // .NET Framework puo' ancora imporre MAX_PATH. Riservare lo spazio per la cartella, l'estensione e l'ID.
+            int prefixChars = Path.Combine(Path.GetFullPath(dir), "x").Length - 1;
+            int maxName = Math.Min(150, 259 - prefixChars - ".json".Length);
+            if (maxName <= suffix.Length) throw new PathTooLongException("Il percorso dei report e' troppo lungo: scegliere una cartella piu' corta.");
+            int take = Math.Min(stem.Length, maxName - suffix.Length);
+            if (take > 0 && char.IsHighSurrogate(stem[take - 1])) take--;
+            string b = stem.Substring(0, take) + suffix;
             R.ReportJson = Path.Combine(dir, b + ".json");
             R.ReportTxt = Path.Combine(dir, b + ".txt");
             Dictionary<string, object> d = new Dictionary<string, object>();

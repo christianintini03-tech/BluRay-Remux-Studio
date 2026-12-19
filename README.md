@@ -20,6 +20,14 @@ Un remux non comprime il video, quindi il file può restare grande. La modalità
 
 Non serve installare FFmpeg o MakeMKV. Lo ZIP contiene quello che serve e funziona offline. La build è stata provata anche in Windows Sandbox senza rete. L'eseguibile non è firmato: non disattivare le protezioni di Windows. Le note e il checksum sono nella [pagina della release](../../releases/tag/v0.1.0).
 
+## Verifica una copia sul NAS (anteprima di sviluppo)
+
+Dopo aver trasferito o rinominato un MKV, premi **Verifica copia MKV…**, scegli il report originale `.json` o `.txt` e poi la copia del film sul NAS o su un altro disco. L'app non cerca film sul NAS e non apre i percorsi scritti nel report. Se non hai il report accanto al film, trovi quelli delle conversioni nella cartella **Report** indicata in **Diagnostica**. Funziona anche con i report già prodotti dalla versione 0.1.0.
+
+Il controllo legge la dimensione e, se corrisponde, ricalcola l'impronta SHA-256 dell'intero file a blocchi. Puoi annullare senza modificare nulla. **Identica** significa che la copia coincide con l'MKV del report, non che il report sia autenticato, che il Dolby Vision sia certificato o che la TV riproduca il film senza scatti. Se un remux era **NON VERIFICATO**, rimane tale. Una differenza può anche indicare che hai scelto il report di un'altra versione del film.
+
+Per automatizzare il controllo senza interfaccia: `BluRayRemuxStudio.exe --verifica-copia "report.json" "copia.mkv"`. Codici di uscita: `0` identica, `1` dimensione o contenuto diversi, `2` controllo impossibile o parametri errati. Nessun programma esterno necessario.
+
 ## Sorgenti e licenze
 
 Esegui `build.cmd` su Windows per compilare il codice dell'app. Il remux di base funziona senza DLL aggiuntive; l'opzione AC-3 richiede le librerie FFmpeg incluse nella release.
