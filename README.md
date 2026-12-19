@@ -1,19 +1,27 @@
 # BluRay Remux Studio
 
-App portatile per Windows 11 x64 che rimuxa cartelle Blu-ray BDMV non cifrate in MKV. Non rimuove protezioni e non decritta i dischi.
+Trasforma una **cartella Blu-ray BDMV non cifrata** in un **file MKV**. Il programma cambia il contenitore senza ricodificare il video: ottieni un file più semplice da archiviare e riprodurre, **senza perdita di qualità video**. Non copia i menu del disco, non rimuove protezioni e non decritta le sorgenti.
 
-## Scarica e avvia
+## Quale modalità scegliere?
 
-Dalla sezione [Releases](../../releases) scarica lo ZIP portatile, estrai tutta la cartella e apri `BluRayRemuxStudio.exe`. Non devi compilare, installare FFmpeg o connetterti a Internet. La build non e firmata: non disattivare le protezioni di Windows.
+| Modalità | Cosa ottieni |
+| --- | --- |
+| **Archivio** | Un MKV che conserva video, tracce audio e sottotitoli supportati senza ricodificarli. Mantiene HDR e Dolby Vision quando presenti e supportati. È la scelta per conservare la qualità della sorgente. |
+| **Compatibilità Jellyfin** | Una copia separata con il video base HDR10, se disponibile, senza ricodificarlo. È utile se il lettore non gestisce bene il Dolby Vision originale. Non garantisce il Direct Play su ogni TV. |
+| **Audio AC-3 5.1 opzionale** | Se il titolo ha una traccia italiana DTS/DTS-HD 5.1 compatibile, puoi aggiungere una traccia AC-3 di compatibilità. L'audio aggiunto è compresso; le tracce originali restano nel file, intatte. |
 
-- **Archivio:** copia video, audio e sottotitoli supportati senza ricodificarli. Mantiene HDR e Dolby Vision quando supportati e verificabili.
-- **Compatibilita Jellyfin:** crea una copia separata con il video base HDR10 quando disponibile.
-- **Audio 5.1 opzionale:** aggiunge una traccia AC-3 da sorgenti DTS/DTS-HD compatibili. Le tracce originali restano nel file.
+Un remux non comprime il video, quindi il file può restare grande. La modalità Compatibilità può aiutare il lettore a riprodurlo, ma non risolve necessariamente gli scatti dovuti alla rete.
 
-La riproduzione HDR e Direct Play dipende dal dispositivo. Il pacchetto e stato provato su Windows 11 x64 e in Windows Sandbox senza rete.
+## Come si usa
+
+1. Scarica lo **[ZIP portatile per Windows 11 x64](../../releases/download/v0.1.0/BluRayRemuxStudio-win-x64-portatile.zip)**, estrai tutta la cartella e apri `BluRayRemuxStudio.exe`.
+2. Seleziona la cartella Blu-ray (quella che contiene `BDMV`) e il titolo da salvare.
+3. Scegli modalità e destinazione, quindi avvia. Il programma non sovrascrive i file esistenti.
+
+Non serve installare FFmpeg o MakeMKV. Lo ZIP contiene quello che serve e funziona offline. La build è stata provata anche in Windows Sandbox senza rete. L'eseguibile non è firmato: non disattivare le protezioni di Windows. Le note e il checksum sono nella [pagina della release](../../releases/tag/v0.1.0).
 
 ## Sorgenti e licenze
 
 Esegui `build.cmd` su Windows per compilare il codice dell'app. Il remux di base funziona senza DLL aggiuntive; l'opzione AC-3 richiede le librerie FFmpeg incluse nella release.
 
-Il codice dell'app e sotto [licenza MIT](LICENSE). Il pacchetto usa codice di [FFmpeg](https://ffmpeg.org/) con licenza [GNU LGPL 2.1 o successiva](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Nello stesso ZIP sono disponibili il sorgente corrispondente e la ricetta di compilazione (`sorgenti/ffmpeg-audio/`), i testi delle licenze e le istruzioni per sostituire le DLL (`ffmpeg/`). Il progetto non e affiliato a Dolby, DTS o altri titolari dei marchi citati.
+Il codice dell'app è sotto [licenza MIT](LICENSE). Il pacchetto usa codice di [FFmpeg](https://ffmpeg.org/) con licenza [GNU LGPL 2.1 o successiva](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Nello stesso ZIP sono disponibili il sorgente corrispondente e la ricetta di compilazione (`sorgenti/ffmpeg-audio/`), i testi delle licenze e le istruzioni per sostituire le DLL (`ffmpeg/`). Il progetto non è affiliato a Dolby, DTS o altri titolari dei marchi citati.
