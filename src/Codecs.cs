@@ -504,7 +504,11 @@ namespace Brs
             Channels = asg == 3 ? 2 : 0;
             if (asg != 3) { Fail("LPCM con assegnazione canali " + asg + " (solo stereo supportato)"); return; }
             if (SampleRate == 0 || BitDepth == 0) { Fail("parametri LPCM non validi"); return; }
-            if (p.Pts < 0) { Fail("PES LPCM senza PTS"); return; }
+            if (!p.HasPts) { Fail("PES LPCM senza PTS"); return; }
+            // Un pacchetto anteriore a zero e' pertinente solo se contiene campioni dopo l'In_time.
+            // La MKV conserva il blocco intero. Se termina prima o esattamente sul taglio, non certificare.
+            if (p.Pts < 0 && -p.Pts * SampleRate * Channels * (BitDepth / 8) >= (long)size * 90000)
+            { Fail("pacchetto LPCM interamente prima dell'In_time"); return; }
             _seen = true;
             byte[] d = new byte[p.Length - 4];
             Buffer.BlockCopy(p.Data, 4, d, 0, d.Length);
@@ -515,7 +519,7 @@ namespace Brs
     // PGS: un display set (da PCS 0x16 a END 0x80) per blocco, timestamp del PCS.
     public class PgsPacketizer : Packetizer
     {
-        MemoryStream _ds; long _dsPts = -1; bool _dsForced, _dsHasObjects;
+        MemoryStream _ds; long _dsPts = -1; bool _dsForced, _dsHasObjects, _leadingDisplay;
         public long DisplaySets, ForcedSets, SetsWithObjects;
         public PgsPacketizer(TrackPlan plan) { Plan = plan; }
         public override bool Ready { get { return !Fatal; } }
@@ -531,7 +535,10 @@ namespace Brs
                 if (type == 0x16)
                 {
                     if (_ds != null) { Fail("display set PGS senza segmento END"); return; }
-                    if (p.Pts < 0) { Fail("PCS senza PTS"); return; }
+                    if (!p.HasPts) { Fail("PCS senza PTS"); return; }
+                    // Un display set resta attivo fino al PCS successivo: non certificare stati esauriti prima del titolo.
+                    if (_leadingDisplay && p.Pts <= 0) { Fail("display set PGS interamente prima dell'In_time"); return; }
+                    _leadingDisplay = p.Pts < 0;
                     _ds = new MemoryStream(); _dsPts = p.Pts; _dsForced = false; _dsHasObjects = false;
                     if (len >= 11)
                     {
@@ -563,7 +570,7 @@ namespace Brs
         public override void EndClip()
         {
             if (_ds != null && !ProbeOnly) Fail("display set PGS incompleto a fine clip");
-            _ds = null;
+            _ds = null; _leadingDisplay = false;
         }
     }
 }

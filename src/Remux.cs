@@ -513,7 +513,7 @@ namespace Brs
                                 int skip = r.Plan.Coding == 0x80 ? Math.Min(4, pes.Length) : 0;
                                 r.SrcRaw.Data.Add(pes.Data, skip, pes.Length - skip);
                                 bool timed = r.Plan.Kind == "subtitle" ? (pes.Length > 0 && pes.Data[0] == 0x16) : r.Plan.Coding == 0x80;
-                                if (timed && pes.Pts >= 0) r.SrcRaw.Times.AddLong(Ms(pes.Pts));
+                                if (timed && pes.HasPts) r.SrcRaw.Times.AddLong(Ms(pes.Pts));
                                 if (pes.HasPts)   // anche negativo: primo PES poco prima dell'In_time
                                 {
                                     long ms = Ms(pes.Pts);

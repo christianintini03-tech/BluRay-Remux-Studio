@@ -27,7 +27,8 @@ namespace BrsTest
         public bool TwoClips = true;
         public bool ItaDts;                 // STN: DTS (0x1101) in italiano e TrueHD in inglese
         public List<byte[]> RealDts;        // frame DTS veri (codificati da FFmpeg nel test) al posto di quelli casuali
-        public long AudioLead;              // AC-3 (kind avc) o DTS (kind p7): primi frame con PTS anteriore all'In_time della playlist (tick 90 kHz)
+        public long AudioLead;              // AC-3 (avc), DTS (p7) o LPCM (p8): primi frame con PTS anteriore all'In_time della playlist (tick 90 kHz)
+        public long PgsFirstTime = 45000, PgsSecondTime = 90000;   // tick 90 kHz rispetto all'In_time
         public bool FirstAudioNoPts;        // AC-3 (kind avc): primo PES audio senza PTS (caso non ancorabile)
     }
 
@@ -101,7 +102,7 @@ namespace BrsTest
                 }
                 c.Tracks.Add(e3);
                 EsTrack pcm = new EsTrack { Pid = 0x1101, StreamType = 0x80, DeclaredLength = true };
-                for (long t = 0; t < dur; t += 450)
+                for (long t = -o.AudioLead; t < dur; t += 450)
                 {
                     byte[] smp = r.Any(960);
                     byte asg = (byte)(o.Lpcm51 ? 0x91 : 0x31);
@@ -124,7 +125,7 @@ namespace BrsTest
                 c.Tracks.Add(a3);
             }
             EsTrack pg = new EsTrack { Pid = 0x1200, StreamType = o.TextSub ? 0x92 : 0x90, DeclaredLength = true };
-            foreach (long[] ds in new long[][] { new long[] { 45000, 1 }, new long[] { 90000, 0 } })
+            foreach (long[] ds in new long[][] { new long[] { o.PgsFirstTime, 1 }, new long[] { o.PgsSecondTime, 0 } })
             {
                 List<byte[]> segs = Es.PgsDisplaySet(true, ds[1] == 1, r);
                 foreach (byte[] s in segs) { ex.AddRaw("pgs", s); pg.Units.Add(new EsUnit { Data = s, Pts = basePts + ds[0], StreamId = 0xBD }); }
@@ -382,6 +383,60 @@ namespace BrsTest
                 Eq(16, ot[3].Info.BitDepth, "LPCM 16 bit"); Eq(2, ot[3].Info.Channels, "LPCM stereo");
                 CheckRaw(ex, ot, 4, "pgs", MkvIds.Pgs);
             });
+        }
+
+        // Timestamp assoluti presenti nel PES, negativi solo una volta rimappati all'In_time.
+        static void T_TimedBeforeIn(string name)
+        {
+            FullRemux(new FxOptions { Kind = "p8", AudioLead = 360, PgsFirstTime = -180, TwoClips = false }, name, (ex, ot, f, r) =>
+            {
+                CheckVideoHashes(ex, ot[1]);
+                CheckRaw(ex, ot, 2, "eac3", MkvIds.Eac3);
+                CheckRaw(ex, ot, 3, "pcm", MkvIds.PcmBig);
+                CheckRaw(ex, ot, 4, "pgs", MkvIds.Pgs);
+                Eq((int)(ex.Raw["pcm"].Length / 960), ot[3].Ms.Count, "nessun blocco LPCM perso");
+                for (int i = 0; i < ot[3].Ms.Count; i++)
+                    Eq(-4L + 5L * i, ot[3].Ms[i], "timestamp LPCM " + i);
+                Ok(ot[4].Ms.SequenceEqual(new long[] { -2, 1000 }), "entrambi i display set PGS conservano il tempo");
+            });
+        }
+
+        // Il valore numerico non sostituisce il flag di presenza del timestamp.
+        static void T_TimedMissingPts(string name)
+        {
+            var pcm = new LpcmPacketizer(new TrackPlan { Coding = 0x80, Kind = "audio", Pid = 0x1101 });
+            var pgs = new PgsPacketizer(new TrackPlan { Coding = 0x90, Kind = "subtitle", Pid = 0x1200 });
+            byte[] audio = new byte[] { 0, 4, 0x31, 0x40, 0, 0, 0, 0 };
+            byte[] pcs = Es.PgsDisplaySet(true, false, new Rnd(1))[0];
+            pcm.Push(new Pes { Data = audio, Length = audio.Length, HasPts = false });
+            pgs.Push(new Pes { Data = pcs, Length = pcs.Length, HasPts = false });
+            Ok(pcm.Fatal && pcm.Errors.Any(x => x.Contains("senza PTS")), "LPCM senza timestamp rifiutato");
+            Ok(pgs.Fatal && pgs.Errors.Any(x => x.Contains("senza PTS")), "PCS senza timestamp rifiutato");
+        }
+
+        static void T_TimedBeforeWindow(string name)
+        {
+            // Fuori intervallo: non scartare silenziosamente questi dati per pubblicare un archivio.
+            Blocked(name + "-pcm", new FxOptions { Kind = "p8", AudioLead = 900, TwoClips = false }, "LPCM interamente prima", false);
+            Blocked(name + "-pgs", new FxOptions { Kind = "p8", PgsFirstTime = -450000, PgsSecondTime = -900, TwoClips = false }, "PGS interamente prima", false);
+        }
+
+        static void T_TimedExcerpt(string name)
+        {
+            string d = Dir(name), root = Path.Combine(d, "disco");
+            FxExpect ex = Fx.Disc(root, new FxOptions { Kind = "p8", Frames = 96, TwoClips = false, AudioLead = 360, PgsFirstTime = -180 }, false);
+            Title t = FindTitle(Analyzer.Analyze(NewSettings(d), root, new CancelFlag(), new JobState()), "00001.mpls");
+            var pr = Remux.Probe(t, Remux.ProbeBytesJob, new CancelFlag()); Analyzer.ApplyScan(t, pr);
+            var plan = Remux.PlanExcerpt(t, 0.9, 1.0, new CancelFlag()); Eq("", plan.Error, "pianificazione");
+            Eq(90000L, plan.StartPts, "inizio a 1 s"); Eq(90000L, plan.CutPts, "durata estratto 1 s");
+            Title clip = Remux.ExcerptTitle(t, plan); string path = Path.Combine(d, "estratto.mkv");
+            var rr = Remux.Run(clip, pr, path, new CancelFlag(), new JobState(), plan);
+            Ok(rr.Ok, "remux estratto: " + string.Join(" | ", rr.Errors.ToArray()));
+            MkvFile f; var ot = OutRead.Read(path, out f);
+            // Il PES LPCM a 1001 ms e' il primo dopo il taglio: gli oltre 1.000 ms precedenti non vanno emessi.
+            Ok(ot[3].Ms.SequenceEqual(Enumerable.Range(0, 200).Select(i => (long)(1 + 5 * i))), "solo LPCM tra inizio e fine");
+            Ok(ot[3].Raw.ToArray().SequenceEqual(ex.Raw["pcm"].ToArray().Skip(201 * 960).Take(200 * 960)), "solo campioni originali nell'intervallo");
+            Ok(ot[4].Ms.SequenceEqual(new long[] { 0 }), "solo il secondo display set PGS, esattamente sul taglio");
         }
 
         static void T_Avc(string name)
@@ -1042,11 +1097,13 @@ namespace BrsTest
             Eq("", Environment.GetEnvironmentVariable("PATH") ?? "", "PATH svuotato durante i test");
         }
 
-        static void T_UiFlow(string name)
+        static void T_UiFlow(string name) { UiArchiveFlow(name, new FxOptions { Kind = "p7" }); }
+
+        static void UiArchiveFlow(string name, FxOptions options)
         {
             string d = Dir(name), root = Path.Combine(d, "disco"), dest = Path.Combine(d, "uscita");
             Directory.CreateDirectory(dest);
-            Fx.Disc(root, new FxOptions { Kind = "p7" });
+            Fx.Disc(root, options);
             Settings s = NewSettings(d);
             string fail = null; bool selectedAfterAnalysis = true; JobResult result = null; int titles = 0;
             List<string> msgs = new List<string>();
@@ -1177,6 +1234,11 @@ namespace BrsTest
                 Kv("analisi-titoli-manuale", T_Analysis),
                 Kv("remux-uhd-dv-p7-fel", T_UhdP7),
                 Kv("remux-dv-p8-eac3-lpcm", T_P8Eac3Lpcm),
+                Kv("lpcm-pgs-prima-di-in", T_TimedBeforeIn),
+                Kv("lpcm-pgs-senza-pts", T_TimedMissingPts),
+                Kv("lpcm-pgs-fuori-in", T_TimedBeforeWindow),
+                Kv("estratto-lpcm-pgs-ritagliati", T_TimedExcerpt),
+                Kv("ui-lpcm-pgs-prima-di-in", n => UiArchiveFlow(n, new FxOptions { Kind = "p8", AudioLead = 360, PgsFirstTime = -180 })),
                 Kv("remux-avc-ac3-pgs", T_Avc),
                 Kv("audio-prima-di-in", T_AudioBeforeIn),
                 Kv("audio-primo-pes-senza-pts", T_AudioNoPtsStart),
