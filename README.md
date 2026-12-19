@@ -1,13 +1,19 @@
 # BluRay Remux Studio
 
-Applicazione Windows per rimuxare cartelle Blu-ray BDMV non cifrate in MKV. Non rimuove protezioni e non decritta i dischi.
+App portatile per Windows 11 x64 che rimuxa cartelle Blu-ray BDMV non cifrate in MKV. Non rimuove protezioni e non decritta i dischi.
 
-- Archivio: copia video, audio e sottotitoli supportati senza ricodificarli. Conserva HDR e Dolby Vision quando supportati e verificabili; il remux non garantisce il Direct Play sulla TV.
-- Compatibilita Jellyfin: crea una copia separata con il video base HDR10 quando disponibile. Mantiene l'originale.
-- Questa anteprima contiene solo codice e test. Non include eseguibili, librerie FFmpeg o film. L'aggiunta opzionale di audio AC-3 da DTS non e disponibile nella build di base.
+## Scarica e avvia
 
-## Compilazione
+Dalla sezione [Releases](../../releases) scarica lo ZIP portatile, estrai tutta la cartella e apri `BluRayRemuxStudio.exe`. Non devi compilare, installare FFmpeg o connetterti a Internet. La build non e firmata: non disattivare le protezioni di Windows.
 
-Su Windows 11 x64, esegui `build.cmd` nella radice del progetto. Lo script usa il compilatore di .NET Framework incluso in Windows e crea una sottocartella in `build`. Avvia `BluRayRemuxStudio.exe` dalla cartella indicata. La modalita base non richiede altri programmi e funziona offline.
+- **Archivio:** copia video, audio e sottotitoli supportati senza ricodificarli. Mantiene HDR e Dolby Vision quando supportati e verificabili.
+- **Compatibilita Jellyfin:** crea una copia separata con il video base HDR10 quando disponibile.
+- **Audio 5.1 opzionale:** aggiunge una traccia AC-3 da sorgenti DTS/DTS-HD compatibili. Le tracce originali restano nel file.
 
-La suite in `tests` usa dati sintetici. Le prove specifiche per le librerie FFmpeg opzionali richiedono tali librerie e non convalidano la build di base.
+La riproduzione HDR e Direct Play dipende dal dispositivo. Il pacchetto e stato provato su Windows 11 x64 e in Windows Sandbox senza rete.
+
+## Sorgenti e licenze
+
+Esegui `build.cmd` su Windows per compilare il codice dell'app. Il remux di base funziona senza DLL aggiuntive; l'opzione AC-3 richiede le librerie FFmpeg incluse nella release.
+
+Il codice dell'app e sotto [licenza MIT](LICENSE). Il pacchetto usa codice di [FFmpeg](https://ffmpeg.org/) con licenza [GNU LGPL 2.1 o successiva](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Nello stesso ZIP sono disponibili il sorgente corrispondente e la ricetta di compilazione (`sorgenti/ffmpeg-audio/`), i testi delle licenze e le istruzioni per sostituire le DLL (`ffmpeg/`). Il progetto non e affiliato a Dolby, DTS o altri titolari dei marchi citati.
