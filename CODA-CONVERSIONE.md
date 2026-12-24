@@ -2,7 +2,7 @@
 
 La scheda **Coda di conversione** elabora da sola molte sorgenti, una alla volta, senza finestre da confermare durante il lavoro. Usa il motore e i profili già presenti nel programma: non aggiunge programmi esterni e non cambia il modo in cui i file vengono convertiti.
 
-> **Build di sviluppo, da non distribuire.** La correzione privata EOS/PES per HEVC, collaudata nella macchina virtuale, **non è inclusa**: non era in questo repository. Va integrata prima di distribuire (vedi in fondo).
+> **Build di sviluppo locale.** Include la correzione EOS/PES per HEVC, integrata il 24/12/2026. Questa combinazione di coda e correzione è stata provata **solo con dischi sintetici**: prima di distribuirla o di elaborare una raccolta, prova un disco reale.
 
 ## Uso rapido
 
@@ -99,30 +99,50 @@ Windows 11 Pro x64, solo dischi e clip sintetici di pochi secondi. Nessun film, 
 | Prova | Esito |
 | --- | --- |
 | Suite prima delle modifiche | 98 superati, 0 falliti, 0 saltati |
-| Suite completa con la coda | 119 superati, 0 falliti, 0 saltati (98 + 21 nuovi) |
-| Controllo dei test: 10 difetti introdotti apposta in copie temporanee | 10 scoperti su 10 |
-| Eseguibile pilotato dalla finestra: scelta di 4 cartelle insieme, analisi, avvio, chiusura | 2 completi, 1 errore previsto, 1 da decidere |
+| Suite completa con coda e correzione EOS/PES | 127 superati, 0 falliti, 0 saltati (98 originali + 7 HEVC della patch + 22 della coda) |
+| Controllo dei test della coda: 10 difetti introdotti apposta in copie temporanee (prima della correzione EOS/PES) | 10 scoperti su 10 |
+| Eseguibile pilotato dalla finestra: scelta di una cartella con 8 dischi, ricerca ricorsiva, analisi, avvio, chiusura | 5 completi, 1 non verificato, 2 errori previsti |
 
-I 21 test coprono: due riusciti, uno fallito e il successivo riuscito; eccezioni impreviste del motore; playlist uniche, duplicate e ambigue; spazio insufficiente, ignoto e disco pieno in scrittura; duplicati; annullamento e ripresa; processo ucciso a metà scrittura; report o file mancanti, troncati o alterati; salvataggio interrotto e temporanei orfani; importazione ed esportazione; ISO e cifrati; Dolby Vision ricavato; tracce e AC-3; finestra ed eseguibile vero.
+I 22 test della coda coprono: due riusciti, uno fallito e il successivo riuscito; eccezioni impreviste del motore; dischi HEVC con PES divisi, marcatore EOS incompleto o troncamento reale; playlist uniche, duplicate e ambigue; spazio insufficiente, ignoto e disco pieno in scrittura; duplicati; annullamento e ripresa; processo ucciso a metà scrittura; report o file mancanti, troncati o alterati; salvataggio interrotto e temporanei orfani; importazione ed esportazione; ISO e cifrati; Dolby Vision ricavato; tracce e AC-3; finestra ed eseguibile vero.
 
-**Non provato:** sostituzione delle DLL FFmpeg con altre (il test esistente la salta se mancano), film reali, dischi di dimensione reale in coda, NAS e macchina virtuale, Windows 10, caduta della rete durante il lavoro. Il percorso UNC è stato provato solo con la condivisione locale dello stesso PC.
+**Non provato:** sostituzione delle DLL FFmpeg con altre (il test esistente la salta se mancano), film reali e dischi di dimensione reale con questa build (nemmeno quelli che hanno motivato la correzione EOS/PES), NAS e macchina virtuale, Windows 10, caduta della rete durante il lavoro. Il percorso UNC è stato provato solo con la condivisione locale dello stesso PC.
 
 SHA-256 di `BluRayRemuxStudio.exe` collaudato:
-`9a2d5b14a0c04daed662e13d987fbbc9c0ff9a299c68d7b6de79de78816b321b`
+`879a7a5fa27bf682f0e1534dd2997c81e102025bf2985dfda2aaebccc1dd50dc`
 
 Per rifare la suite in parti indipendenti, dalla cartella della build: `tests\BrsAutoTests.exe --parte 1/6` (poi 2/6 e così via).
 
-## Integrare la correzione EOS/PES
+## Correzione EOS/PES per HEVC
 
-La coda sta in quattro file nuovi: `src/Queue.cs`, `src/QueueScan.cs`, `src/QueueRunner.cs` e `src/QueuePanel.cs`. Rispetto alla v0.3.0-beta.1 **nessun file del motore è cambiato** (`Ts.cs`, `Codecs.cs`, `Remux.cs`, `Verify.cs`, `Job.cs` e gli altri).
+Alcuni dischi dividono i dati video HEVC in punti che le versioni precedenti non accettavano, e la conversione si fermava con "NAL troncato". Ora:
 
-Conflitti testuali possibili, se la correzione tocca le stesse righe: `build.cmd` (elenco `CORE` e file dei test), `tests/Tests.cs` (`Main`: opzione `--parte` ed elenco dei test), `MainForm.cs`, `ConvPanel.cs`, `Program.cs`.
+- un'unità video divisa tra più pacchetti PES viene ricomposta senza perdere byte, nello strato base e in quello Dolby Vision;
+- se il film finisce con un marcatore di fine sequenza incompleto (il solo byte `0x48`), viene omesso **solo quel byte**. Vale unicamente alla fine reale dell'ultima clip, per video HEVC a strato singolo. Il report lo dichiara sia negli avvisi sia nella riga "Marcatore HEVC di fine sequenza";
+- un vero troncamento resta un errore e non produce alcun file, come lo stesso marcatore incompleto tra una clip e la successiva;
+- un estratto breve (strumento di diagnosi) da un disco con video diviso tra i PES viene rifiutato: serve il remux completo.
 
-Punti del motore da cui la coda dipende. Se la correzione li cambia, va aggiornato `QueueRunner.cs`:
+Origine: `BluRay-Remux-Studio-EOS-verified-20261221-LF.patch`, 35632 byte, SHA-256 `e2b148386677607f05fbab77a3febf08194afba9210894af7476e452f903b50a`. È stata applicata senza modifiche a `Codecs.cs`, `Digest.cs`, `Remux.cs`, `Ts.cs`, `Verify.cs` e `tests/Tests.cs`, in un commit separato. Il collaudo precedente della patch su un disco reale è dichiarato da chi l'ha fornita e non è stato ripetuto qui.
+
+La stessa prova dalla scheda della coda, con 8 dischi sintetici:
+
+| Disco | Pacchetto precedente | Questo pacchetto |
+| --- | --- | --- |
+| Normale | Completo | Completo |
+| PES divisi, Dolby Vision a due strati | Errore | Completo |
+| PES divisi, Dolby Vision a strato singolo | Errore | Completo |
+| PES diviso solo nella seconda clip | Errore | Completo |
+| Marcatore EOS incompleto a fine film | Errore | Completo |
+| PES divisi, Dolby Vision ricavato | Errore | Non verificato |
+| Marcatore EOS incompleto tra due clip | Errore | Errore |
+| Film davvero troncato | Errore | Errore |
+
+## Se si modifica ancora il motore
+
+La coda sta in `src/Queue.cs`, `src/QueueScan.cs`, `src/QueueRunner.cs` e `src/QueuePanel.cs`. Dipende da questi punti del motore; se cambiano, va aggiornato `QueueRunner.cs`:
 
 - **Lavori**: analisi, conversione dei dischi e dei file passano da `IQueueEngine` (`Analyzer.Analyze`, `Jobs.Run`, `Conv.Probe/Plan/Run`).
 - **Chiamate dirette**: `Jobs.NewRequest`, `HasDerivedDovi`, `DefaultOutputName`, `RemoveOwnTemp`, `UnverifiedFolder`, `DerivedBlock`; `Compat.Build/DefaultSelection`; `Ac3Option.Available/Kbps`; `Conv.TryPreset/DefaultName`; `CopyCheck.Run`; `Analyzer.Features`; `Sniff.ContainerName`; `Disk.FreeBytes`.
 - **Testi riconosciuti**: le fasi che iniziano con "Rilettura", "Prova di decodifica", "Pubblicazione", "Copia separata" (solo per mostrare "Verifica"); i motivi "Spazio insufficiente", "Spazio libero della destinazione" e "Spazio su disco esaurito" (fermano la coda).
 - **Report JSON**: nome che finisce con le prime 8 cifre di `JobId`; campi `JobId`, `Status`, `Published`, `FinalPath`, `UnverifiedCopy`, `OutputBytes`, `OutputSha256`, `Reasons`.
 
-Dopo l'integrazione va rieseguita l'intera suite: i test della coda usano il motore vero e segnalano se uno di questi punti è cambiato.
+Dopo ogni modifica va rieseguita l'intera suite: i test della coda usano il motore vero e segnalano se uno di questi punti è cambiato.
