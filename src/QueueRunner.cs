@@ -233,6 +233,8 @@ namespace Brs
             {
                 CloseLog();
                 SetThreadExecutionState(0x80000000);
+                // a coda ferma nessuna riga deve restare "in corso": se il salvataggio non riesce nemmeno ora, ci pensa il prossimo avvio
+                try { Recover(); } catch (Exception ex) { stop += " Stato non aggiornato: " + ex.Message; }
                 if (ranConversions && done.Count > 0) { try { WriteSummary(stop); } catch (Exception ex) { stop += " Riepilogo non scritto: " + ex.Message; } }
                 if (stop.Length > 0) Ui(stop);
                 lock (gate) { int again = wake; LastStop = stop; EndWorker(); if (again != 0) Start(again == 1); }
@@ -451,8 +453,9 @@ namespace Brs
                 string status; List<string> reasons;
                 if (j.Kind == QueueJob.File)
                 {
-                    ConvResult r = engine.RunFile(settings, new ConvRequest { Id = aid, Source = j.Source, Destination = j.Destination, OutputName = j.OutputName, Preset = p.Preset, AcceptExclusions = p.Plan.NeedsConsent }, cancel, st);
-                    status = r.Status; reasons = r.Reasons;
+                    ConvRequest q = new ConvRequest { Id = aid, Source = j.Source, Destination = j.Destination, OutputName = j.OutputName, Preset = p.Preset, AcceptExclusions = p.Plan.NeedsConsent };
+                    try { ConvResult r = engine.RunFile(settings, q, cancel, st); status = r.Status; reasons = r.Reasons; }
+                    catch (Exception ex) { Broken(ex, st, out status, out reasons); }
                 }
                 else
                 {
@@ -461,14 +464,22 @@ namespace Brs
                     q.Id = aid; q.Mode = j.Profile == QProfiles.Jellyfin ? "jellyfin" : "archivio";
                     q.AllowUnverifiedCopy = p.Derived; q.AddAc3Ita = p.AddAc3;
                     if (j.TrackKeys != null) { q.CompatKeys = new List<string>(j.TrackKeys); q.CompatDefaultAudio = j.DefaultAudio; }
-                    JobResult r = engine.RunDisc(settings, q, cancel, st);
-                    status = r.Status; reasons = r.Reasons;
+                    try { JobResult r = engine.RunDisc(settings, q, cancel, st); status = r.Status; reasons = r.Reasons; }
+                    catch (Exception ex) { Broken(ex, st, out status, out reasons); }
                     if (attempt == 0 && status == "Bloccato" && j.Profile == QProfiles.Archive && !p.Derived && j.AllowUnverified && reasons.Contains(Jobs.DerivedBlock)) { p.Derived = true; converting = false; continue; }
                 }
                 converting = false;
                 Conclude(j, aid, status, reasons, p.Note);
                 return;
             }
+        }
+
+        // Eccezione uscita dal motore: riguarda questo job, non la coda. L'esito resta affidato a report e file su disco.
+        static void Broken(Exception ex, JobState st, out string status, out List<string> reasons)
+        {
+            status = ex is OperationCancelled ? "Annullato" : "Errore";
+            reasons = new List<string> { PathUtil.DescribeIo(ex) };
+            st.AddLog("Eccezione del motore: " + ex);
         }
 
         void Conclude(QueueJob j, string aid, string status, List<string> reasons, string note)
@@ -492,7 +503,7 @@ namespace Brs
                 Store.Update(j.Id, x => { x.State = QState.InAttesa; x.Message = "In attesa: " + why; });
                 throw new StopQueue(why);
             }
-            Finish(j.Id, QState.Errore, msg, false);
+            Finish(j.Id, QState.Errore, proof.Found || why.Length == 0 ? msg : why + " " + msg, false);
             if (full) throw new StopQueue("disco pieno durante la scrittura in " + j.Destination + ". I job successivi non sono stati avviati.");
         }
 

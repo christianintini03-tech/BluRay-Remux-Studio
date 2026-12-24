@@ -61,7 +61,7 @@ La coda si può aprire in una sola finestra per volta: una seconda copia del pro
 
 - Prima di ogni job lo spazio libero deve coprire la dimensione stimata più la **riserva** (5 GB, modificabile). Vale anche per i percorsi di rete UNC. Se non basta, o se non si riesce a leggere, **tutta la coda si ferma** e il job resta in attesa.
 - Se il disco si riempie durante la scrittura, il job va in errore, il file parziale viene rimosso e i job successivi non partono.
-- Se il file di uscita esiste già, la riga diventa "Da decidere": niente sovrascritture e niente doppioni "(2)".
+- Se il file di uscita esiste già, la riga diventa "Da decidere": niente sovrascritture e nessuna seconda copia dello stesso film. Il suffisso " (2)" compare solo se due sorgenti **diverse** in coda avrebbero lo stesso nome automatico nella stessa destinazione.
 - La stessa sorgente non si aggiunge due volte con lo stesso profilo e la stessa playlist.
 - Gli originali non vengono mai modificati o cancellati. **Togli righe** non cancella file.
 
@@ -99,19 +99,30 @@ Windows 11 Pro x64, solo dischi e clip sintetici di pochi secondi. Nessun film, 
 | Prova | Esito |
 | --- | --- |
 | Suite prima delle modifiche | 98 superati, 0 falliti, 0 saltati |
-| Suite completa con la coda | 118 superati, 0 falliti, 0 saltati (98 + 20 nuovi) |
+| Suite completa con la coda | 119 superati, 0 falliti, 0 saltati (98 + 21 nuovi) |
 | Controllo dei test: 10 difetti introdotti apposta in copie temporanee | 10 scoperti su 10 |
 | Eseguibile pilotato dalla finestra: scelta di 4 cartelle insieme, analisi, avvio, chiusura | 2 completi, 1 errore previsto, 1 da decidere |
 
-I 20 test coprono: due riusciti, uno fallito e il successivo riuscito; playlist uniche, duplicate e ambigue; spazio insufficiente, ignoto e disco pieno in scrittura; duplicati; annullamento e ripresa; processo ucciso a metà scrittura; report o file mancanti, troncati o alterati; salvataggio interrotto e temporanei orfani; importazione ed esportazione; ISO e cifrati; Dolby Vision ricavato; tracce e AC-3; finestra ed eseguibile vero.
+I 21 test coprono: due riusciti, uno fallito e il successivo riuscito; eccezioni impreviste del motore; playlist uniche, duplicate e ambigue; spazio insufficiente, ignoto e disco pieno in scrittura; duplicati; annullamento e ripresa; processo ucciso a metà scrittura; report o file mancanti, troncati o alterati; salvataggio interrotto e temporanei orfani; importazione ed esportazione; ISO e cifrati; Dolby Vision ricavato; tracce e AC-3; finestra ed eseguibile vero.
 
 **Non provato:** sostituzione delle DLL FFmpeg con altre (il test esistente la salta se mancano), film reali, dischi di dimensione reale in coda, NAS e macchina virtuale, Windows 10, caduta della rete durante il lavoro. Il percorso UNC è stato provato solo con la condivisione locale dello stesso PC.
 
 SHA-256 di `BluRayRemuxStudio.exe` collaudato:
-`07d3741595dd85b1ff18a3b9bf499ccabdd37e92b359cc871bf295b1d4b11e6a`
+`9a2d5b14a0c04daed662e13d987fbbc9c0ff9a299c68d7b6de79de78816b321b`
 
 Per rifare la suite in parti indipendenti, dalla cartella della build: `tests\BrsAutoTests.exe --parte 1/6` (poi 2/6 e così via).
 
 ## Integrare la correzione EOS/PES
 
-La coda sta in `src/Queue.cs`, `src/QueueScan.cs`, `src/QueueRunner.cs` e `src/QueuePanel.cs`. Raggiunge il motore solo tramite `IQueueEngine`, con le stesse chiamate delle altre schede. Rispetto alla v0.3.0-beta.1 nessun file del motore è cambiato; gli unici ritocchi al codice esistente sono in `MainForm.cs`, `ConvPanel.cs`, `Program.cs`, `build.cmd` e `tests/Tests.cs`. Dopo l'integrazione va rieseguita l'intera suite.
+La coda sta in quattro file nuovi: `src/Queue.cs`, `src/QueueScan.cs`, `src/QueueRunner.cs` e `src/QueuePanel.cs`. Rispetto alla v0.3.0-beta.1 **nessun file del motore è cambiato** (`Ts.cs`, `Codecs.cs`, `Remux.cs`, `Verify.cs`, `Job.cs` e gli altri).
+
+Conflitti testuali possibili, se la correzione tocca le stesse righe: `build.cmd` (elenco `CORE` e file dei test), `tests/Tests.cs` (`Main`: opzione `--parte` ed elenco dei test), `MainForm.cs`, `ConvPanel.cs`, `Program.cs`.
+
+Punti del motore da cui la coda dipende. Se la correzione li cambia, va aggiornato `QueueRunner.cs`:
+
+- **Lavori**: analisi, conversione dei dischi e dei file passano da `IQueueEngine` (`Analyzer.Analyze`, `Jobs.Run`, `Conv.Probe/Plan/Run`).
+- **Chiamate dirette**: `Jobs.NewRequest`, `HasDerivedDovi`, `DefaultOutputName`, `RemoveOwnTemp`, `UnverifiedFolder`, `DerivedBlock`; `Compat.Build/DefaultSelection`; `Ac3Option.Available/Kbps`; `Conv.TryPreset/DefaultName`; `CopyCheck.Run`; `Analyzer.Features`; `Sniff.ContainerName`; `Disk.FreeBytes`.
+- **Testi riconosciuti**: le fasi che iniziano con "Rilettura", "Prova di decodifica", "Pubblicazione", "Copia separata" (solo per mostrare "Verifica"); i motivi "Spazio insufficiente", "Spazio libero della destinazione" e "Spazio su disco esaurito" (fermano la coda).
+- **Report JSON**: nome che finisce con le prime 8 cifre di `JobId`; campi `JobId`, `Status`, `Published`, `FinalPath`, `UnverifiedCopy`, `OutputBytes`, `OutputSha256`, `Reasons`.
+
+Dopo l'integrazione va rieseguita l'intera suite: i test della coda usano il motore vero e segnalano se uno di questi punti è cambiato.

@@ -19,6 +19,7 @@ namespace BrsTest
             return new List<KeyValuePair<string, Action<string>>>
             {
                 Kv("coda-due-riusciti-uno-fallito-successivo", T_QSequence),
+                Kv("coda-eccezione-del-motore", T_QThrow),
                 Kv("coda-film-principale-dimostrato", T_QMain),
                 Kv("coda-ambigua-saltata-poi-scelta", T_QAmbiguous),
                 Kv("coda-spazio-insufficiente", T_QSpace),
@@ -47,8 +48,8 @@ namespace BrsTest
             public int Now, Max, Runs; public Action<string> Before, After;
             void In(string s) { int n = Interlocked.Increment(ref Now); if (n > Max) Max = n; Interlocked.Increment(ref Runs); if (Before != null) Before(s); }
             void Out(string s) { if (After != null) After(s); Interlocked.Decrement(ref Now); }
-            public override JobResult RunDisc(Settings s, JobRequest r, CancelFlag c, JobState st) { In(r.Title.SourcePath); try { return base.RunDisc(s, r, c, st); } finally { Out(r.Title.SourcePath); } }
-            public override ConvResult RunFile(Settings s, ConvRequest r, CancelFlag c, JobState st) { In(r.Source); try { return base.RunFile(s, r, c, st); } finally { Out(r.Source); } }
+            public override JobResult RunDisc(Settings s, JobRequest r, CancelFlag c, JobState st) { try { In(r.Title.SourcePath); return base.RunDisc(s, r, c, st); } finally { Out(r.Title.SourcePath); } }
+            public override ConvResult RunFile(Settings s, ConvRequest r, CancelFlag c, JobState st) { try { In(r.Source); return base.RunFile(s, r, c, st); } finally { Out(r.Source); } }
         }
 
         class Q : IDisposable
@@ -112,6 +113,27 @@ namespace BrsTest
                 Ok(before.Count == after.Count && before.All(k => after[k.Key] == k.Value), "sorgenti identiche dopo la coda");
                 // rilanciare una coda finita non rifa' nulla
                 q.Go(); Eq(4, q.Eng.Runs, "i job conclusi non si ripetono");
+            }
+        }
+
+        // Il motore che lancia un'eccezione (non un esito) vale come errore di quel job; se invece non si salva la coda, ci si ferma senza righe "in corso".
+        static void T_QThrow(string name)
+        {
+            using (Q q = new Q(Dir(name)))
+            {
+                string a = q.Add(q.Disc("Eccezione", Small())), b = q.Add(q.Disc("Buono", Small())), c = q.Add(q.Disc("Eccezione finale", Small()));
+                q.Eng.Before = s => { if (s.Contains("Eccezione")) throw new InvalidOperationException("guasto simulato"); };
+                q.Go(); q.Is(a, QState.Errore, "guasto simulato"); q.Is(b, QState.Completo); q.Is(c, QState.Errore, "guasto simulato"); Eq("Coda terminata.", q.Run.LastStop, "la coda arriva in fondo");
+                Ok(File.ReadAllText(q.J(a).LogPath).Contains("guasto simulato"), "motivo nel log del job");
+                // eccezione DOPO la pubblicazione: contano report e file su disco
+                q.Eng.Before = null; q.Eng.After = s => { throw new InvalidOperationException("guasto tardivo"); };
+                string d = q.Add(q.Disc("Tardivo", Small())); q.Go(); q.Is(d, QState.Completo); q.Eng.After = null;
+                // salvataggio della coda che fallisce una volta a conversione finita
+                string e = q.Add(q.Disc("Salvataggio", Small())), f = q.Add(q.Disc("Dopo", Small())); bool armed = false;
+                q.Eng.After = s => armed = true; QueueStore.TestBeforeReplace = t => { if (armed) { armed = false; throw new UnauthorizedAccessException("coda non scrivibile"); } };
+                try { q.Go(); } finally { QueueStore.TestBeforeReplace = null; q.Eng.After = null; }
+                Ok(q.Run.LastStop.Contains("Coda fermata"), q.Run.LastStop); Ok(!q.Store.Snapshot().Any(x => QStates.Active(x.State)), "nessuna riga resta in corso a coda ferma"); q.Is(e, QState.InAttesa, "riletto"); q.Is(f, QState.InAttesa);
+                int runs = q.Eng.Runs; q.Go(); q.Is(e, QState.Completo, "identico"); q.Is(f, QState.Completo); Eq(runs + 1, q.Eng.Runs, "il file gia' pubblicato non si rifa'");
             }
         }
 

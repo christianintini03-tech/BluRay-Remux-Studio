@@ -305,7 +305,8 @@ namespace Brs
         {
             if (owner.OtherWorkBusy) { LblStatus.Text = "Attendere la fine del lavoro in corso nelle altre schede: si esegue un solo lavoro alla volta."; return false; }
             if (!Store.Owned && Store.LockProblem.Length > 0) { LblStatus.Text = Store.LockProblem; return false; }
-            if (!Store.Snapshot().Any(x => x.State == QState.InAttesa)) { LblStatus.Text = "Nessun job in attesa."; return false; }
+            // una riga rimasta "in corso" dopo un arresto viene recuperata dall'avvio
+            if (!Store.Snapshot().Any(x => x.State == QState.InAttesa || QStates.Active(x.State))) { LblStatus.Text = "Nessun job in attesa."; return false; }
             ChkPause.Checked = false; analysisWanted = false;
             LblStatus.Text = "Coda avviata."; LogLine("Coda avviata.");
             Runner.Start(); wasRunning = true;
