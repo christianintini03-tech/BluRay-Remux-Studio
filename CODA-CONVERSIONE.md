@@ -103,12 +103,12 @@ Windows 11 Pro x64, solo dischi e clip sintetici di pochi secondi. Nessun film, 
 | Controllo dei test: 10 difetti introdotti apposta in copie temporanee | 10 scoperti su 10 |
 | Eseguibile pilotato dalla finestra: scelta di 4 cartelle insieme, analisi, avvio, chiusura | 2 completi, 1 errore previsto, 1 da decidere |
 
-I 20 test coprono: due riusciti, uno fallito e il successivo riuscito; playlist uniche, duplicate e ambigue; spazio insufficiente, ignoto e disco pieno in scrittura; duplicati; annullamento e ripresa; processo ucciso a metà scrittura; report o file mancanti, troncati o alterati; salvataggio interrotto; importazione ed esportazione; ISO e cifrati; Dolby Vision ricavato; tracce e AC-3; finestra ed eseguibile vero.
+I 20 test coprono: due riusciti, uno fallito e il successivo riuscito; playlist uniche, duplicate e ambigue; spazio insufficiente, ignoto e disco pieno in scrittura; duplicati; annullamento e ripresa; processo ucciso a metà scrittura; report o file mancanti, troncati o alterati; salvataggio interrotto e temporanei orfani; importazione ed esportazione; ISO e cifrati; Dolby Vision ricavato; tracce e AC-3; finestra ed eseguibile vero.
 
-**Non provato:** film reali, dischi di dimensione reale in coda, NAS e macchina virtuale, Windows 10, caduta della rete durante il lavoro. Il percorso UNC è stato provato solo con la condivisione locale dello stesso PC.
+**Non provato:** sostituzione delle DLL FFmpeg con altre (il test esistente la salta se mancano), film reali, dischi di dimensione reale in coda, NAS e macchina virtuale, Windows 10, caduta della rete durante il lavoro. Il percorso UNC è stato provato solo con la condivisione locale dello stesso PC.
 
 SHA-256 di `BluRayRemuxStudio.exe` collaudato:
-`6128a42182ea033df0bf0ceaf2ea5b1cf72dd6a1f578991b682ed54944057a1c`
+`07d3741595dd85b1ff18a3b9bf499ccabdd37e92b359cc871bf295b1d4b11e6a`
 
 Per rifare la suite in parti indipendenti, dalla cartella della build: `tests\BrsAutoTests.exe --parte 1/6` (poi 2/6 e così via).
 

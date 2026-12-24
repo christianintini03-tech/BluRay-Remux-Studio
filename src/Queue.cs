@@ -478,6 +478,9 @@ namespace Brs
         {
             string bak = FilePath + ".bak";
             Exception first = null;
+            // salvataggi interrotti da un crash: qui il blocco e' nostro, quindi nessuno li sta scrivendo
+            foreach (string t in Directory.GetFiles(Path.GetDirectoryName(FilePath), Path.GetFileName(FilePath) + ".*.tmp"))
+                if (Regex.IsMatch(Path.GetFileName(t).Substring(Path.GetFileName(FilePath).Length), "^\\.[0-9a-f]{32}\\.tmp$")) { try { File.Delete(t); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
             if (File.Exists(FilePath))
             {
                 try { jobs = Read(FilePath, out reserve); revision++; return; }

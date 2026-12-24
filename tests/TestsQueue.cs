@@ -341,6 +341,10 @@ namespace BrsTest
                     try { two.Remove(new[] { two.Snapshot()[0].Id }); } catch (QueueException) { threw = true; } Ok(threw && s.Count == 2, "seconda istanza: modifica rifiutata");
                 }
             }
+            // arresto a meta' della sostituzione: coda.json manca per un istante, restano .bak e un temporaneo
+            string saved = File.ReadAllText(p), orphan = p + "." + new string('a', 32) + ".tmp", foreign = p + ".mio.tmp"; File.Delete(p); File.WriteAllText(orphan, "x"); File.WriteAllText(foreign, "x");
+            using (QueueStore s = new QueueStore(p)) Ok(s.Count == 1 && s.LoadNotes.Any(x => x.Contains(".bak")) && !File.Exists(orphan) && File.Exists(foreign), "ripresa dal .bak, temporaneo orfano rimosso, file altrui intatto");
+            File.Delete(foreign); File.WriteAllText(p, saved);
             string good = File.ReadAllText(p); File.WriteAllText(p, good.Substring(0, good.Length / 2));
             using (QueueStore s = new QueueStore(p)) { Eq(1, s.Count, "file troncato: ripresa dalla copia .bak"); Ok(s.LoadNotes.Any(x => x.Contains(".bak")), "avviso"); Eq(1, Directory.GetFiles(Path.Combine(d, "config"), "*.illeggibile-*").Length, "file danneggiato conservato"); }
         }
