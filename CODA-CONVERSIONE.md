@@ -121,7 +121,7 @@ Alcuni dischi dividono i dati video HEVC in punti che le versioni precedenti non
 - un vero troncamento resta un errore e non produce alcun file, come lo stesso marcatore incompleto tra una clip e la successiva;
 - un estratto breve (strumento di diagnosi) da un disco con video diviso tra i PES viene rifiutato: serve il remux completo.
 
-Origine: `BluRay-Remux-Studio-EOS-verified-20261221-LF.patch`, 35632 byte, SHA-256 `e2b148386677607f05fbab77a3febf08194afba9210894af7476e452f903b50a`. È stata applicata senza modifiche a `Codecs.cs`, `Digest.cs`, `Remux.cs`, `Ts.cs`, `Verify.cs` e `tests/Tests.cs`, in un commit separato. Il collaudo precedente della patch su un disco reale è dichiarato da chi l'ha fornita e non è stato ripetuto qui.
+Origine: `BluRay-Remux-Studio-EOS-verified-20261221-LF.patch`, 35632 byte, SHA-256 `e2b148386677607f05fbab77a3febf08194afba9210894af7476e452f903b50a`. È stata applicata senza modifiche a `Codecs.cs`, `Digest.cs`, `Remux.cs`, `Ts.cs`, `Verify.cs` e `tests/Tests.cs`, in un commit separato. Il collaudo precedente della patch con materiale sul NAS è dichiarato da chi l'ha fornita e non è stato ripetuto qui.
 
 La stessa prova dalla scheda della coda, con 8 dischi sintetici:
 
