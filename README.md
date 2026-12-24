@@ -31,6 +31,12 @@ Prima di scrivere il programma mostra cosa non verrebbe trasferito e chiede conf
 
 Istruzioni, riga di comando (`--converti`, `--analizza-file`), formati provati e formati non implementati: [CONVERTITORE-FORMATI.md](CONVERTITORE-FORMATI.md).
 
+## Coda di conversione (anteprima di sviluppo)
+
+La scheda **Coda di conversione** elabora molte cartelle BDMV e molti file video, uno alla volta e senza finestre da confermare. Propone il film solo quando è univoco, altrimenti aspetta la tua scelta. Controlla lo spazio libero, non sovrascrive nulla e riprende dopo una chiusura o un crash. La coda si esporta e si importa in JSON o TXT. Non è ancora in una release.
+
+Istruzioni, stati, risultati del collaudo e limiti: [CODA-CONVERSIONE.md](CODA-CONVERSIONE.md).
+
 ## Verifica una copia sul NAS (anteprima di sviluppo)
 
 Dopo aver trasferito o rinominato un MKV, premi **Verifica copia MKV…**, scegli il report originale `.json` o `.txt` e poi la copia del film sul NAS o su un altro disco. L'app non cerca film sul NAS e non apre i percorsi scritti nel report. Se non hai il report accanto al film, trovi quelli delle conversioni nella cartella **Report** indicata in **Diagnostica**. Funziona anche con i report già prodotti dalla versione 0.1.0.
