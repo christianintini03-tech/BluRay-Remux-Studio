@@ -20,6 +20,7 @@ namespace BrsTest
             {
                 Kv("coda-due-riusciti-uno-fallito-successivo", T_QSequence),
                 Kv("coda-eccezione-del-motore", T_QThrow),
+                Kv("coda-hevc-pes-ed-eos", T_QHevcPes),
                 Kv("coda-film-principale-dimostrato", T_QMain),
                 Kv("coda-ambigua-saltata-poi-scelta", T_QAmbiguous),
                 Kv("coda-spazio-insufficiente", T_QSpace),
@@ -134,6 +135,29 @@ namespace BrsTest
                 try { q.Go(); } finally { QueueStore.TestBeforeReplace = null; q.Eng.After = null; }
                 Ok(q.Run.LastStop.Contains("Coda fermata"), q.Run.LastStop); Ok(!q.Store.Snapshot().Any(x => QStates.Active(x.State)), "nessuna riga resta in corso a coda ferma"); q.Is(e, QState.InAttesa, "riletto"); q.Is(f, QState.InAttesa);
                 int runs = q.Eng.Runs; q.Go(); q.Is(e, QState.Completo, "identico"); q.Is(f, QState.Completo); Eq(runs + 1, q.Eng.Runs, "il file gia' pubblicato non si rifa'");
+            }
+        }
+
+        // Dischi HEVC con NAL a cavallo dei PES o marcatore EOS incompleto, dalla coda: riescono interi; un vero troncamento resta un errore.
+        static void T_QHevcPes(string name)
+        {
+            using (Q q = new Q(Dir(name)))
+            {
+                string[] names = { "PES spezzati P7", "PES spezzati P8", "PES seconda clip", "EOS a fine film", "EOS a meta film", "Film troncato", "Disco normale", "DV ricavato" };
+                FxOptions[] opt = { new FxOptions { Kind = "p7", SplitHevcPes = true }, new FxOptions { Kind = "p8", SplitHevcPes = true }, new FxOptions { Kind = "p7", SplitHevcLate = true }, new FxOptions { Kind = "p8", TerminalEos = true, TwoClips = false },
+                    new FxOptions { Kind = "p8", TerminalEos = true }, new FxOptions { Kind = "p8", TruncatedHevcTail = true, TwoClips = false }, new FxOptions { Kind = "p7" }, new FxOptions { Kind = "p7", NoDovi = true, SplitHevcPes = true } };
+                FxExpect[] ex = new FxExpect[names.Length]; string[] id = new string[names.Length];
+                for (int i = 0; i < names.Length; i++) { string root = Path.Combine(q.Dir, "sorgenti", names[i]); ex[i] = Fx.Disc(root, opt[i], false); id[i] = q.Add(root); }
+                q.Go();
+                foreach (int i in new[] { 0, 1, 2, 3, 6, 7 })
+                {
+                    q.Is(id[i], i == 7 ? QState.NonVerificato : QState.Completo); MkvFile f; Dictionary<int, OutTrack> ot = OutRead.Read(q.J(id[i]).OutputPath, out f);
+                    CheckVideoHashes(ex[i], ot[1]);   // ogni NAL e ogni tempo dei fotogrammi, contro cio' che il generatore ha scritto
+                    bool eos = File.ReadAllText(q.J(id[i]).ReportTxt).Contains("Marcatore HEVC di fine sequenza");
+                    Eq(i == 3, eos, names[i] + ": il report dichiara il marcatore omesso solo dove serve");
+                }
+                q.Is(id[4], QState.Errore, "NAL troncato"); q.Is(id[5], QState.Errore, "NAL troncato");
+                Eq(5, Directory.GetFiles(q.Dest, "*.mkv").Length, "nessun file per i dischi difettosi"); q.NoTemp(); Eq("Coda terminata.", q.Run.LastStop, "la coda arriva in fondo");
             }
         }
 
