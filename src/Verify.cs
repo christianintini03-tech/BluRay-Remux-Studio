@@ -172,6 +172,8 @@ namespace Brs
             VideoDigest s = r.SrcVideo;
             if (od == null || od.Video == null) { k.Add(new Check(area, "Frame video", s.Aus + " access unit", "nessun blocco", CheckStatus.NonConforme)); return; }
             VideoDigest d = od.Video;
+            if (((VideoPacketizer)r.Pk).TrailingEosOmitted)
+                k.Add(new Check(area, "Marcatore HEVC di fine sequenza", "EOS incompleto (un byte 0x48)", "omesso solo il marcatore", CheckStatus.OK, "Il confronto dei NAL e dei timestamp dei fotogrammi resta attivo."));
             k.Add(new Check(area, "Blocchi malformati", "0", od.Scanner.BadBlocks.ToString(), Eq(od.Scanner.BadBlocks == 0)));
             k.Add(new Check(area, "Access unit", s.Aus.ToString(), d.Aus.ToString(), Eq(s.Aus == d.Aus && s.Aus > 0)));
             k.Add(new Check(area, "NAL base layer (hash)", s.Bl.Units + " NAL " + H(s.Bl.Value), d.Bl.Units + " NAL " + H(d.Bl.Value), Eq(s.Bl.Value == d.Bl.Value && s.Bl.Units == d.Bl.Units)));

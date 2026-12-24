@@ -81,10 +81,10 @@ namespace Brs
             if (_in && end > seg) _cur.Write(buf, seg, end - seg);
         }
 
-        void Emit()
+        void Emit(bool omitTrailingEos = false)
         {
             byte[] d = _cur.GetBuffer();
-            int len = (int)_cur.Length;
+            int len = (int)_cur.Length; if (omitTrailingEos && _hevc && !_el && len == 1 && d[0] == 0x48) { _cur.SetLength(0); return; }
             while (len > 0 && d[len - 1] == 0) len--;
             _cur.SetLength(0);
             if (len < 1) return;
@@ -112,7 +112,7 @@ namespace Brs
 
         static byte[] Copy(byte[] d, int len) { byte[] r = new byte[len]; Buffer.BlockCopy(d, 0, r, 0, len); return r; }
 
-        public void Finish() { if (_in) Emit(); _in = false; }
+        public void Finish(bool omitTrailingEos = false) { if (_in) Emit(omitTrailingEos); _in = false; }
     }
 
     // Lato risultato: blocchi MKV con NAL a lunghezza 4 byte.

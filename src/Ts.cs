@@ -15,7 +15,7 @@ namespace Brs
         public long Pts = -1, Dts = -1;
         // PTS presente nell'intestazione PES. Serve perche' dopo la rimappatura sulla timeline della playlist
         // un PTS vero puo' diventare negativo (dati poco prima dell'In_time) e non va confuso con "PTS assente" (-1).
-        public bool HasPts;
+        public bool HasPts, HasDts;
         public byte[] Data;      // solo il payload ES (intestazione PES esclusa)
         public int Length;
     }
@@ -42,6 +42,7 @@ namespace Brs
         public Action<long, long> OnProgress;         // byte letti, totale
         public long MaxBytes = -1;                    // per l'analisi veloce: limite di lettura
         public bool StopRequested, DiscardPartialOnStop;
+        public bool StoppedBeforeEof { get; private set; }
 
         public int PmtPid = -1, ProgramNumber = -1;
         public List<PmtStream> Streams = new List<PmtStream>();
@@ -70,7 +71,7 @@ namespace Brs
                 long total = fs.Length;
                 if (total % 192 != 0) throw new InvalidDataException("Dimensione M2TS non multipla di 192 byte: " + _path);
                 byte[] buf = new byte[192 * 8192];
-                long lastReport = 0;
+                long lastReport = 0, consumed = 0;
                 while (true)
                 {
                     if (_cancel != null && _cancel.IsCancelled) throw new OperationCancelled();
@@ -83,14 +84,16 @@ namespace Brs
                     for (int p = 0; p < n; p += 192)
                     {
                         Packet(buf, p);
+                        consumed = BytesRead + p + 192;
                         if (StopRequested) break;
                     }
                     BytesRead += n;
                     if (OnProgress != null && BytesRead - lastReport > (64 << 20)) { lastReport = BytesRead; OnProgress(BytesRead, total); }
                 }
                 if (OnProgress != null) OnProgress(BytesRead, total);
-                // estratto: i PES lasciati a meta' dall'arresto volontario non vengono consegnati (sono oltre il taglio)
-                if (!(StopRequested && DiscardPartialOnStop))
+                // Il FileStream puo' aver letto in anticipo fino a EOF anche se non tutti i pacchetti sono stati elaborati.
+                StoppedBeforeEof = consumed < total && (StopRequested || (MaxBytes >= 0 && BytesRead >= MaxBytes));
+                if (!(StoppedBeforeEof && DiscardPartialOnStop))
                     foreach (KeyValuePair<int, Assembly> kv in _asm) if (kv.Value.Active) Flush(kv.Key, kv.Value, true);
             }
         }
@@ -284,7 +287,7 @@ namespace Brs
             Pes pes = new Pes();
             pes.Pid = pid; pes.StreamId = sid;
             if ((flags & 0x80) != 0) { pes.Pts = Ts(d, h); pes.HasPts = true; h += 5; }
-            if ((flags & 0xC0) == 0xC0) { pes.Dts = Ts(d, h); h += 5; }
+            if ((flags & 0xC0) == 0xC0) { pes.Dts = Ts(d, h); pes.HasDts = true; h += 5; }
             if ((flags & 0x20) != 0) h += 6;  // ESCR
             if ((flags & 0x10) != 0) h += 3;  // ES rate
             if ((flags & 0x08) != 0) h += 1;  // trick mode

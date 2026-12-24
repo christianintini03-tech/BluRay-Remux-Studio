@@ -126,8 +126,8 @@ namespace Brs
                 if (dm.StopRequested) return;
                 long pts = Map(p.Pts, in90, 0);
                 bool irap = IsHevcIrap(p.Data, p.Length);
-                if (first) { first = false; if (start <= 0 && !irap) { ex.Error = "la clip non inizia con un keyframe (IRAP): estratto non eseguibile senza ricodifica"; dm.StopRequested = true; return; } }
-                if (pts < 0) { ex.Error = "PES video senza PTS"; dm.StopRequested = true; return; }
+                if (first) { first = false; if (start <= 0 && !irap) { ex.Error = "keyframe (IRAP) non dimostrabile nel primo PES video: estratto non eseguibile (anche NAL a cavallo di PES); usare il remux completo"; dm.StopRequested = true; return; } }
+                if (pts < 0) { ex.Error = "PES video senza PTS valido per il taglio: estratto non eseguibile; usare il remux completo"; dm.StopRequested = true; return; }
                 if (startAbs < 0)
                 {
                     if (irap && pts >= startTarget) startAbs = pts; else return;
@@ -219,6 +219,7 @@ namespace Brs
             }
             BdavDemuxer dm = new BdavDemuxer(clip.Path, c);
             dm.MaxBytes = maxBytes;
+            dm.DiscardPartialOnStop = true;   // il probe non consegna al parser le code PES oltre la finestra
             dm.WantTable = WantTable(runs);
             dm.OnPes = p =>
             {
@@ -231,7 +232,14 @@ namespace Brs
                 bool coreDone = runs.Where(r => r.Plan.Role == "core").All(r => r.Pk.Ready || r.Pk.Fatal);
                 // doppio strato: attende almeno un'AU EL accoppiata e una RPU (servono a ricavare/controllare la configurazione DV)
                 bool dvDone = runs.Where(r => r.Plan.Kind == "video" && r.Plan.ElPid >= 0).All(r => { VideoPacketizer v = (VideoPacketizer)r.Pk; return (v.ElAus > 0 && v.RpuNals > 0) || v.Fatal; });
-                if (!fullRead && mainReady && (dvDone || dm.BytesRead >= (32L << 20)) && (coreDone || dm.BytesRead >= (8L << 20))) dm.StopRequested = true;
+                // HEVC mono-strato senza descrittore: il parser differisce l'ultimo NAL
+                // fino al prossimo start code. Non fermare la scansione appena si legge il PPS:
+                // una RPU poco dopo puo' rendere non supportato il remux senza configurazione.
+                bool singleLayerChecked = runs.Where(r => r.IsVideo && r.Plan.Coding == 0x24 && r.Plan.ElPid < 0)
+                    .All(r => r.Pk.Fatal || r.Pk.Frames > 0 || r.Plan.HasRpu || dm.Streams.Any(ps => ps.Pid == r.Plan.Pid && ps.Dovi.Found));
+                if (!fullRead && mainReady && (dvDone || dm.BytesRead >= (32L << 20)) &&
+                    (coreDone || dm.BytesRead >= (8L << 20)) &&
+                    (singleLayerChecked || dm.BytesRead >= ProbeBytesAnalysis)) dm.StopRequested = true;
             };
             try { dm.Run(); }
             catch (EncryptedSourceException ex) { pr.Problems.Add(ex.Message); return pr; }
@@ -239,7 +247,12 @@ namespace Brs
             catch (Exception ex) { pr.Problems.Add("Lettura della clip " + clip.Name + " non riuscita: " + ex.Message); return pr; }
             pr.BytesRead = dm.BytesRead; pr.Stats = dm.Stats; pr.PsiCrcErrors = dm.PsiCrcErrors;
             pr.Pmt = dm.Streams;
-            foreach (TrackRun r in runs) r.Pk.EndClip();
+            foreach (TrackRun r in runs)
+            {
+                var video = r.Pk as VideoPacketizer;
+                if (video != null && dm.StoppedBeforeEof) video.EndProbeWindow();
+                else r.Pk.EndClip();
+            }
             foreach (TrackRun r in runs)
             {
                 foreach (string e in r.Pk.Errors) pr.Problems.Add(e);
@@ -265,6 +278,7 @@ namespace Brs
                     VideoPacketizer vp = Get(pr, tp) as VideoPacketizer;
                     if (vp != null)
                     {
+                        tp.HasRpu = tp.HasRpu || vp.Plan.HasRpu;
                         if (vp.SpsInfo != null) { tp.Width = vp.SpsInfo.Width; tp.Height = vp.SpsInfo.Height; tp.BitDepth = vp.SpsInfo.BitDepthLuma; }
                         tp.HasMastering = vp.Sei.Mastering != null; tp.HasCll = vp.Sei.MaxCll >= 0; tp.HasHdr10Plus = vp.Sei.Hdr10Plus > 0;
                     }
@@ -318,6 +332,7 @@ namespace Brs
                 Packetizer probePk = Get(pr, tp);
                 TrackRun r = new TrackRun { Plan = tp, Number = num++, Pk = NewPacketizer(tp) };
                 r.Pk.TrackNumber = r.Number;
+                if (excerpt != null && r.Pk is VideoPacketizer) ((VideoPacketizer)r.Pk).RequireAlignedPes = true;
                 MkvTrackHeader h = new MkvTrackHeader();
                 h.Number = r.Number; h.Lang = tp.Lang; h.Name = tp.Name;
                 if (r.IsVideo)
@@ -466,7 +481,11 @@ namespace Brs
                         else
                         {
                             bool video = R.Tracks.Any(x => x.IsVideo && (x.Plan.Pid == p.Pid || x.Plan.ElPid == p.Pid));
-                            if (video) ok = excerpt.VideoPts.Contains(p.Pts);
+                            if (video)
+                            {
+                                if (!p.HasPts) throw new InvalidDataException("estratto HEVC non supportato con video a cavallo di PES (PES senza PTS); usare il remux completo");
+                                ok = excerpt.VideoPts.Contains(p.Pts);
+                            }
                             else
                             {
                                 // PES audio senza PTS: segue la decisione del PES precedente dello stesso PID
@@ -533,7 +552,13 @@ namespace Brs
                     };
                     dm.Run();
                     if (dm.PsiCrcErrors > 0) R.Warnings.Add("Clip " + clipName + ": " + dm.PsiCrcErrors + " sezioni PAT/PMT con CRC errato ignorate.");
-                    foreach (TrackRun r in R.Tracks) r.Pk.EndClip();
+                    foreach (TrackRun r in R.Tracks)
+                    {
+                        VideoPacketizer vp = r.Pk as VideoPacketizer;
+                        if (vp != null)
+                            vp.AllowTrailingEos = excerpt == null && ci == t.Clips.Count - 1 && !dm.StoppedBeforeEof && !dm.StopRequested;
+                        r.Pk.EndClip();
+                    }
                     foreach (KeyValuePair<int, PidStats> kv in dm.Stats)
                         if (R.Tracks.Any(r => r.Plan.Pid == kv.Key || r.Plan.ElPid == kv.Key)) R.PidStats[clipName + ":0x" + kv.Key.ToString("x4")] = kv.Value;
                     if (dm.PmtChanged) R.Errors.Add("PMT modificato all'interno della clip " + clipName + ": non supportato");
@@ -556,7 +581,7 @@ namespace Brs
                 drain(true);
                 foreach (TrackRun r in R.Tracks)
                 {
-                    if (r.BlScan != null) r.BlScan.Finish();
+                    if (r.BlScan != null) r.BlScan.Finish(((VideoPacketizer)r.Pk).TrailingEosOmitted);
                     if (r.ElScan != null) r.ElScan.Finish();
                     if (r.SrcVideo != null) r.SrcVideo.Finish();
                     if (r.SrcRaw != null) r.SrcRaw.Finish();

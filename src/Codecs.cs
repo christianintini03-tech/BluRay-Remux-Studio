@@ -48,12 +48,12 @@ namespace Brs
 
         protected void Fail(string m) { if (Errors.Count < 20) Errors.Add(Plan.Describe() + ": " + m); }
 
-        protected void Out(long pts, long dts, bool key, byte[] data)
+        protected void Out(long pts, long dts, bool key, byte[] data, bool dtsPresent = false)
         {
             Frames++; OutBytes += data.Length;
             if (ProbeOnly || Emit == null) return;
             MuxFrame f = new MuxFrame();
-            f.Track = TrackNumber; f.Pts = pts; f.Dts = dts < 0 ? pts : dts; f.Key = key; f.Data = data;
+            f.Track = TrackNumber; f.Pts = pts; f.Dts = dts < 0 && !dtsPresent ? pts : dts; f.Key = key; f.Data = data;
             Emit(f);
         }
     }
@@ -61,9 +61,102 @@ namespace Brs
     // ---------------------------------------------------------------- video
     public class VideoPacketizer : Packetizer
     {
-        class Au { public List<byte[]> Nals = new List<byte[]>(); public long Pts = -1, Dts = -1; }
+        class Au { public List<byte[]> Nals = new List<byte[]>(); public long Pts = -1, Dts = -1; public bool HasDts; }
+
+        sealed class Clock
+        {
+            public long Pts, Dts;
+            public bool HasDts, Used;
+        }
+
+        // Il payload degli stessi PID e' un flusso Annex B, non una sequenza di file Annex B indipendenti.
+        // Conserva una sola NAL aperta, inclusi un eventuale start code o header a cavallo dei PES.
+        sealed class HevcPesReader
+        {
+            const int MaxNal = 64 << 20;
+            readonly MemoryStream _nal = new MemoryStream();
+            bool _inNal;
+            int _zeros;
+            Clock _zero1, _zero2, _zero3, _nalClock;
+
+            bool Append(byte[] d, int off, int len, VideoPacketizer pk)
+            {
+                if (_nal.Length + len > MaxNal) { pk.Fail("NAL HEVC oltre 64 MiB: flusso non supportato"); return false; }
+                if (len > 0) _nal.Write(d, off, len);
+                return true;
+            }
+
+            public void Push(Pes p, VideoPacketizer pk, bool el)
+            {
+                Clock clock = p.HasPts ? new Clock { Pts = p.Pts, Dts = p.Dts, HasDts = p.HasDts } : null;
+                int seg = 0;
+                for (int i = 0; i < p.Length; i++)
+                {
+                    byte b = p.Data[i];
+                    if (b == 0)
+                    {
+                        _zero3 = _zero2; _zero2 = _zero1; _zero1 = clock;
+                        if (_zeros < 3) _zeros++;
+                        continue;
+                    }
+                    if (b == 1 && _zeros >= 2)
+                    {
+                        if (_inNal)
+                        {
+                            if (!Append(p.Data, seg, i - seg, pk)) return;
+                            EmitNal(pk, el, false);
+                            if (pk.Fatal) return;
+                        }
+                        // H.222.0 2.4.3.7: PTS/DTS appartengono alla prima AU che inizia nel PES.
+                        // H.265 Annex B: un eventuale zero_byte fa parte del prefisso canonico a 4 byte.
+                        _nalClock = _zeros == 3 ? _zero3 : _zero2;
+                        _inNal = true; seg = i + 1; _zeros = 0;
+                        continue;
+                    }
+                    if (!_inNal) { pk.Fail("byte prima del primo start code HEVC (" + (el ? "EL" : "BL") + ")"); return; }
+                    _zeros = 0;
+                }
+                if (_inNal) Append(p.Data, seg, p.Length - seg, pk);
+            }
+
+            void EmitNal(VideoPacketizer pk, bool el, bool end)
+            {
+                byte[] data = _nal.GetBuffer();
+                int n = (int)_nal.Length;
+                while (n > 0 && data[n - 1] == 0) n--;
+                if (n < 2)
+                {
+                    // Single-layer HEVC EOS_NUT (type 36), first header byte only, at physical EOF.
+                    // Never drop a fragment between NALs, during a preview, inside a title or from EL.
+                    if (end && !el && !pk._dual && pk.AllowTrailingEos && n == 1 && _nal.Length == 1 && data[0] == 0x48
+                        && pk.Frames > 0 && pk._bl != null && pk._bl.Nals.Any(x => x.Length >= 3 && pk.Type(x) < 32 && (x[2] & 0x80) != 0))
+                    {
+                        pk.TrailingEosOmitted = true;
+                        pk.Warnings.Add("HEVC: omesso solo il byte 0x48 del marcatore EOS incompleto a fine file; nessun fotogramma omesso. Sorgente intatta.");
+                        return;
+                    }
+                    pk.Fail("NAL troncato (" + (el ? "EL" : "BL") + ")"); return;
+                }
+                int t = (data[0] >> 1) & 0x3F;
+                if ((data[0] & 0x80) != 0 || (data[1] & 7) == 0 || (n < 3 && (t < 32 || t == 35)))
+                { pk.Fail("intestazione o payload NAL HEVC non valido (" + (el ? "EL" : "BL") + ")"); return; }
+                byte[] nal = new byte[n];
+                Buffer.BlockCopy(data, 0, nal, 0, n);
+                _nal.SetLength(0);
+                pk.PushNal(nal, el, _nalClock);
+            }
+
+            public void End(VideoPacketizer pk, bool el)
+            {
+                if (_inNal) EmitNal(pk, el, true);
+                _inNal = false; _zeros = 0; _zero1 = _zero2 = _zero3 = _nalClock = null;
+                _nal.SetLength(0);
+            }
+        }
 
         readonly bool _hevc, _dual;
+        HevcPesReader _blPes, _elPes;
+        internal bool AllowTrailingEos, TrailingEosOmitted; public bool RequireAlignedPes; // estratti: il taglio attuale seleziona ancora PES interi
         Au _bl, _el;
         readonly Queue<Au> _blq = new Queue<Au>(), _elq = new Queue<Au>();
         public readonly List<byte[]> Vps = new List<byte[]>(), Sps = new List<byte[]>(), Pps = new List<byte[]>();
@@ -101,26 +194,48 @@ namespace Brs
         void PushLayer(Pes p, bool el)
         {
             if (Fatal) return;
+            if (_hevc && !RequireAlignedPes)
+            {
+                HevcPesReader reader = el ? _elPes : _blPes;
+                if (reader == null) { reader = new HevcPesReader(); if (el) _elPes = reader; else _blPes = reader; }
+                reader.Push(p, this, el);
+                return;
+            }
             if (AnnexB.LeadingGarbage(p.Data, 0, p.Length)) { Fail("byte non appartenenti a NAL all'inizio di un PES (" + (el ? "EL" : "BL") + "): NAL a cavallo di PES non supportati"); return; }
             List<byte[]> nals = AnnexB.Split(p.Data, 0, p.Length);
             for (int i = 0; i < nals.Count; i++)
             {
                 byte[] n = nals[i];
                 if (n.Length < (_hevc ? 2 : 1)) { Fail("NAL troncato"); return; }
-                int t = Type(n);
-                if (IsAud(t))
-                {
-                    if (el) { if (_el != null) CompleteEl(_el); } else { if (_bl != null) CompleteBl(_bl); }
-                    Au a = new Au();
-                    if (i == 0) { a.Pts = p.Pts; a.Dts = p.Dts; }
-                    if (a.Pts < 0) { Fail("access unit senza PTS (AUD non all'inizio del PES o PES senza PTS)"); return; }
-                    if (el) _el = a; else _bl = a;
-                }
-                Au cur = el ? _el : _bl;
-                if (cur == null) { Fail("dati video prima del primo AUD (access unit delimiter assente): separazione dei frame non dimostrabile"); return; }
-                cur.Nals.Add(n);
-                if (!el) Inspect(n, t); else if (_hevc && t == 62) Plan.HasRpu = true;
+                Clock clock = i == 0 && p.Pts >= 0 ? new Clock { Pts = p.Pts, Dts = p.Dts } : null;
+                PushNal(n, el, clock);
+                if (Fatal) return;
             }
+        }
+
+        void PushNal(byte[] n, bool el, Clock clock)
+        {
+            int t = Type(n);
+            if (IsAud(t))
+            {
+                if (clock == null || clock.Used || clock.Pts < 0)
+                { Fail("access unit senza PTS univoco (AUD non ancorato al PES)"); return; }
+                clock.Used = true;
+                if (el) { if (_el != null) CompleteEl(_el); } else { if (_bl != null) CompleteBl(_bl); }
+                if (Fatal) return;
+                Au a = new Au { Pts = clock.Pts, Dts = clock.Dts, HasDts = clock.HasDts };
+                if (el) _el = a; else _bl = a;
+            }
+            Au cur = el ? _el : _bl;
+            if (cur == null) { Fail("dati video prima del primo AUD (access unit delimiter assente): separazione dei frame non dimostrabile"); return; }
+            cur.Nals.Add(n);
+            if (!el) Inspect(n, t); else if (_hevc && t == 62) Plan.HasRpu = true;
+        }
+
+        public void EndProbeWindow()
+        {
+            // Fine di un campione volontariamente limitato, non fine reale della clip.
+            _blPes = _elPes = null; _bl = _el = null; _blq.Clear(); _elq.Clear();
         }
 
         bool _paramsFrozen;
@@ -227,11 +342,14 @@ namespace Brs
             }
             bool key = IsKey(b);
             if (key) KeyFrames++;
-            Out(b.Pts, b.Dts, key, m.ToArray());
+            Out(b.Pts, b.Dts, key, m.ToArray(), b.HasDts);
         }
 
         public override void EndClip()
         {
+            if (Fatal) return;
+            if (_blPes != null) _blPes.End(this, false);
+            if (!Fatal && _elPes != null) _elPes.End(this, true);
             if (Fatal) return;
             if (_bl != null) CompleteBl(_bl);
             if (_el != null) CompleteEl(_el);

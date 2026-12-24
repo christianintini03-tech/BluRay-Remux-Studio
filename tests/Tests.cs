@@ -29,6 +29,7 @@ namespace BrsTest
         public List<byte[]> RealDts;        // frame DTS veri (codificati da FFmpeg nel test) al posto di quelli casuali
         public long AudioLead;              // AC-3 (avc), DTS (p7) o LPCM (p8): primi frame con PTS anteriore all'In_time della playlist (tick 90 kHz)
         public long PgsFirstTime = 45000, PgsSecondTime = 90000;   // tick 90 kHz rispetto all'In_time
+        public bool SplitHevcPes, SplitHevcLate, TruncatedHevcTail, MissingHevcPts, TerminalEos;
         public bool FirstAudioNoPts;        // AC-3 (kind avc): primo PES audio senza PTS (caso non ancorabile)
     }
 
@@ -47,6 +48,23 @@ namespace BrsTest
     {
         public const long Step = 3750;
 
+        // Il generatore ordina per Dts, ma non scrive PTS/DTS nel PES di continuazione.
+        // Lascia immutata la concatenazione dei payload, inclusi i prefissi Annex B.
+        public static void SplitPes(EsTrack track, int index, params int[] cuts)
+        {
+            EsUnit first = track.Units[index];
+            var split = new List<EsUnit>(); int from = 0;
+            foreach (int end in cuts.Concat(new int[] { first.Data.Length }))
+            {
+                if (end <= from || end > first.Data.Length) throw new ArgumentOutOfRangeException("cuts");
+                split.Add(new EsUnit { Data = first.Data.Skip(from).Take(end - from).ToArray(),
+                    Pts = from == 0 ? first.Pts : -1, Dts = first.Dts < 0 ? first.Pts : first.Dts,
+                    StreamId = first.StreamId, StreamIdExt = first.StreamIdExt });
+                from = end;
+            }
+            track.Units.RemoveAt(index); track.Units.InsertRange(index, split);
+        }
+
         static ClipSpec Clip(string name, long basePts, FxOptions o, FxExpect ex, Rnd r, long off90)
         {
             ClipSpec c = new ClipSpec { Name = name, Encrypted = o.Encrypted, ClpiWider = o.ClpiWider };
@@ -64,6 +82,34 @@ namespace BrsTest
             int before = ex.Video.PtsDecodeOrder.Count;
             Es.Video(new Es.VideoOptions { Hevc = hevc, Hdr10 = hevc, Hdr10Plus = o.Kind == "p7", RpuInBl = o.Kind == "p8", El = o.Kind == "p7", Aud = !o.NoAud, SkipLastEl = o.SkipLastEl, Frames = o.Frames, BasePts = basePts, Seed = r.Next(1, 100000) }, bl, el, ex.Video);
             for (int i = before; i < ex.Video.PtsDecodeOrder.Count; i++) ex.VideoMs.Add(Ms(ex.Video.PtsDecodeOrder[i] - basePts + off90));
+            if (o.SplitHevcPes)
+            {
+                SplitPes(bl, 0, 2, 4, 5, 6, 8, 11);
+                if (el != null) SplitPes(el, 0, 1, 3, 5, 9);
+                // Un PES con il tempo della nuova AU puo' iniziare con gli ultimi byte dell'AU precedente.
+                EsUnit next = bl.Units[bl.Units.Count - 1], prev = bl.Units[bl.Units.Count - 2];
+                int middle = prev.Data.Length - 19;
+                next.Data = prev.Data.Skip(middle).Concat(next.Data).ToArray();
+                prev.Data = prev.Data.Take(middle).ToArray();
+            }
+            // Isola un frammento nella seconda clip: i probe della prima clip non lo incontrano.
+            if (o.SplitHevcLate && name == "00002") SplitPes(el ?? bl, o.Frames - 3, 11);
+            if (o.TerminalEos)
+            {
+                EsUnit last = bl.Units[bl.Units.Count - 1];
+                last.Data = last.Data.Concat(new byte[] { 0, 0, 1, 0x48 }).ToArray();
+            }
+            if (o.TruncatedHevcTail)
+            {
+                EsTrack tail = el ?? bl;
+                EsUnit last = tail.Units[tail.Units.Count - 1];
+                last.Data = last.Data.Take(11).ToArray();  // AUD completo + start code + un solo byte HEVC a EOF reale
+            }
+            if (o.MissingHevcPts)
+            {
+                EsUnit lost = bl.Units[bl.Units.Count - 1];
+                lost.Pts = -1; // Dts serve soltanto per ordinare il fixture: in un PES senza PTS non viene scritto
+            }
             c.Tracks.Add(bl);
             if (el != null) c.Tracks.Add(el);
             if (o.DropVideoPacket) { c.DropPid = 0x1011; c.DropAfterPackets = 60; }
@@ -368,6 +414,111 @@ namespace BrsTest
                 Ok(r.Checks.Any(k => k.Item.StartsWith("HDR10+") && k.Status == CheckStatus.OK), "controllo HDR10+ presente e OK");
                 Ok(r.Checks.Any(k => k.Item.StartsWith("Configurazione Dolby Vision") && k.Status == CheckStatus.OK), "controllo configurazione DV presente e OK");
             });
+        }
+
+        static void T_HevcSplitPes(string name)
+        {
+            FullRemux(new FxOptions { Kind = "p7", SplitHevcPes = true }, name + "-p7", (ex, ot, f, r) =>
+            {
+                CheckVideoHashes(ex, ot[1]);
+                CheckRaw(ex, ot, 2, "thd", MkvIds.TrueHd);
+                CheckRaw(ex, ot, 3, "thdcore", MkvIds.Ac3);
+                CheckRaw(ex, ot, 4, "dts", MkvIds.Dts);
+                CheckRaw(ex, ot, 5, "pgs", MkvIds.Pgs);
+                Ok(r.Checks.Any(k => k.Item.StartsWith("HDR10+") && k.Status == CheckStatus.OK), "HDR10+ verificato");
+                Ok(r.Checks.Any(k => k.Item.StartsWith("Configurazione Dolby Vision") && k.Status == CheckStatus.OK), "DV a due strati verificato");
+            });
+            FullRemux(new FxOptions { Kind = "p8", SplitHevcPes = true }, name + "-p8", (ex, ot, f, r) =>
+            {
+                CheckVideoHashes(ex, ot[1]);
+                CheckRaw(ex, ot, 2, "eac3", MkvIds.Eac3);
+                CheckRaw(ex, ot, 3, "pcm", MkvIds.PcmBig);
+                CheckRaw(ex, ot, 4, "pgs", MkvIds.Pgs);
+                Eq(MkvIds.DvvC, ot[1].Info.DoviType, "il profilo Dolby Vision a strato singolo resta segnalato");
+            });
+            JellyfinTest(name + "-jellyfin", true);
+        }
+
+        static void T_HevcLateSplit(string name)
+        {
+            FullRemux(new FxOptions { Kind = "p7", SplitHevcLate = true }, name, (ex, ot, f, r) =>
+            {
+                CheckVideoHashes(ex, ot[1]);
+                Ok(r.Checks.Any(k => k.Item.StartsWith("Configurazione Dolby Vision") && k.Status == CheckStatus.OK), "layer EL della seconda clip accoppiato completo");
+                CheckRaw(ex, ot, 2, "thd", MkvIds.TrueHd);
+                CheckRaw(ex, ot, 3, "thdcore", MkvIds.Ac3);
+                CheckRaw(ex, ot, 4, "dts", MkvIds.Dts);
+                CheckRaw(ex, ot, 5, "pgs", MkvIds.Pgs);
+            });
+        }
+
+        static void T_HevcTerminalEos(string name)
+        {
+            FullRemux(new FxOptions { Kind = "p8", TerminalEos = true, TwoClips = false }, name, (ex, ot, f, r) =>
+            {
+                CheckVideoHashes(ex, ot[1]);
+                Ok(r.Checks.Any(k => k.Item == "Marcatore HEVC di fine sequenza" && k.Status == CheckStatus.OK), "il report dichiara il solo marcatore omesso");
+            });
+            Blocked(name + "-prima-di-altra-clip", new FxOptions { Kind = "p8", TerminalEos = true, TwoClips = true }, "NAL troncato (BL)", false);
+        }
+
+        static void T_HevcRealTruncation(string name)
+        {
+            Blocked(name + "-bl", new FxOptions { Kind = "p8", TruncatedHevcTail = true, TwoClips = false }, "NAL troncato (BL)", false);
+            Blocked(name + "-el", new FxOptions { Kind = "p7", TruncatedHevcTail = true }, "NAL troncato (EL)", false);
+        }
+
+        static void T_HevcSplitTiming(string name)
+        {
+            // Il PES successivo continua un AUD con PTS ancorato al prefisso nel PES precedente.
+            // Non puo' riassegnare allo stesso timestamp due access unit successive.
+            var p = new VideoPacketizer(new TrackPlan { Kind = "video", Pid = 0x1011, Coding = 0x24 }, true, false);
+            var frames = new List<MuxFrame>(); p.Emit = frames.Add;
+            byte[] aud = { 0, 0, 0, 1, 0x46, 1, 0x50 };
+            byte[] slice = { 0, 0, 1, 0x26, 1, 0x80 };
+            Action<byte[], long, long, bool> send = (data, pts, dts, has) => p.Push(new Pes
+            {
+                Data = data, Length = data.Length, HasPts = has, Pts = pts, HasDts = has, Dts = dts
+            });
+            send(aud.Take(5).ToArray(), 0, -1, true);
+            send(aud.Skip(5).Concat(slice).ToArray(), -1, -1, false);
+            send(aud.Concat(slice).ToArray(), 7500, 3750, true);
+            p.EndClip();
+            Ok(!p.Fatal, "stream a cavallo dei PES integro");
+            Eq(2, frames.Count, "due frame emessi in ordine di decodifica");
+            Eq(0L, frames[0].Pts, "PTS ancorato al PES col prefisso");
+            Eq(-1L, frames[0].Dts, "DTS -1 valido (non un valore assente)");
+            Eq(7500L, frames[1].Pts, "PTS successivo");
+            Eq(3750L, frames[1].Dts, "DTS successivo distinto dal PTS");
+            Blocked(name + "-pts-assente", new FxOptions { Kind = "p8", MissingHevcPts = true, TwoClips = false }, "access unit senza PTS univoco", false);
+        }
+
+        static void T_HevcProbeWindow(string name)
+        {
+            string d = Dir(name), path = Path.Combine(d, "probe.m2ts");
+            var es = new EsTrack { Pid = 0x1011, StreamType = 0x24 };
+            Es.Video(new Es.VideoOptions { Frames = 5 }, es, null, new VideoExpect());
+            // Il secondo PES ha in coda un header video di un solo byte, il successivo lo completa.
+            // Prima del fix il probe consegnava la coda del PES al packetizer come se fosse EOF.
+            Fx.SplitPes(es, 1, 11);
+            var spec = new ClipSpec(); spec.Tracks.Add(es); DiscW.WriteM2ts(path, spec);
+            var t = new Title();
+            t.Clips.Add(new ClipRef { Path = path, Name = "probe", Size = new FileInfo(path).Length });
+            t.Tracks.Add(new TrackPlan { Kind = "video", Pid = es.Pid, Coding = 0x24 });
+            var pr = Remux.Probe(t, t.Clips[0].Size + 192, new CancelFlag());
+            Ok(pr.Ok && pr.Stats[es.Pid].Pes < es.Units.Count, "probe breve OK senza consumare una coda incompleta: " + string.Join(" | ", pr.Problems.ToArray()));
+            var full = Remux.Probe(t, t.Clips[0].Size + 192, new CancelFlag(), true);
+            Ok(full.Ok && full.Stats[es.Pid].Pes == es.Units.Count, "EOF reale: tutti i PES letti e verificati");
+            Eq(5L, full.Packetizers.Values.Single().Frames, "nessun frame perso leggendo fino all'EOF");
+        }
+
+        static void T_HevcSplitExcerptRejected(string name)
+        {
+            string d = Dir(name), root = Path.Combine(d, "disco");
+            Fx.Disc(root, new FxOptions { Kind = "p8", SplitHevcPes = true, Frames = 96, TwoClips = false }, false);
+            Title t = FindTitle(Analyzer.Analyze(NewSettings(d), root, new CancelFlag(), new JobState()), "00001.mpls");
+            var ex = Remux.PlanExcerpt(t, 0.0, 1.0, new CancelFlag());
+            Ok(ex.Error.Length > 0, "il vecchio taglio per PES non deve dichiarare valido un estratto frammentato");
         }
 
         static void T_P8Eac3Lpcm(string name)
@@ -689,11 +840,13 @@ namespace BrsTest
 
         // Compatibilita' Jellyfin su un disco P7 come quello reale (DV ricavato): copia separata con il solo base layer HDR10,
         // audio scelto copiato senza conversione, PGS mai predefiniti; il DV escluso non deve comparire.
-        static void T_Jellyfin(string name)
+        static void T_Jellyfin(string name) { JellyfinTest(name, false); }
+
+        static void JellyfinTest(string name, bool splitHevcPes)
         {
             string d = Dir(name), root = Path.Combine(d, "disco"), dest = Path.Combine(d, "uscita");
             Directory.CreateDirectory(dest);
-            FxExpect ex = Fx.Disc(root, new FxOptions { Kind = "p7", NoDovi = true }, false);
+            FxExpect ex = Fx.Disc(root, new FxOptions { Kind = "p7", NoDovi = true, SplitHevcPes = splitHevcPes }, false);
             Settings s = NewSettings(d);
             Title t = FindTitle(Analyzer.Analyze(s, root, new CancelFlag(), new JobState()), "00001.mpls");
             string def;
@@ -1243,6 +1396,13 @@ namespace BrsTest
                 Kv("analisi-titoli-manuale", T_Analysis),
                 Kv("remux-uhd-dv-p7-fel", T_UhdP7),
                 Kv("remux-dv-p8-eac3-lpcm", T_P8Eac3Lpcm),
+                Kv("hevc-nal-a-cavallo-pes", T_HevcSplitPes),
+                Kv("hevc-nal-a-cavallo-pes-seconda-clip", T_HevcLateSplit),
+                Kv("hevc-nal-troncato-eof", T_HevcRealTruncation),
+                Kv("hevc-marcatore-eos-eof", T_HevcTerminalEos),
+                Kv("hevc-tempi-pes", T_HevcSplitTiming),
+                Kv("hevc-probe-finestra", T_HevcProbeWindow),
+                Kv("hevc-pes-estratto-rifiutato", T_HevcSplitExcerptRejected),
                 Kv("lpcm-pgs-prima-di-in", T_TimedBeforeIn),
                 Kv("lpcm-pgs-senza-pts", T_TimedMissingPts),
                 Kv("lpcm-pgs-fuori-in", T_TimedBeforeWindow),
