@@ -145,6 +145,7 @@ namespace Brs
 
         void StartWorker(string k, Func<CancelFlag, JobState, object> work)
         {
+            string why; if (owner.QueueBusy(out why)) { LblStatus.Text = why; owner.ErrorPublic(why); return; }
             cancel = new CancelFlag(); state = new JobState();
             kind = k; done = false; result = null; error = null;
             CancelFlag c = cancel; JobState st = state;

@@ -48,6 +48,10 @@ namespace Brs
 
         public TabControl Tabs;
         public ConvPanel Converter;
+        public QueuePanel Queue;
+        // Un solo lavoro alla volta tra la coda e le altre schede.
+        internal bool OtherWorkBusy { get { return IsBusy || (Converter != null && Converter.IsBusy); } }
+        internal bool QueueBusy(out string why) { bool b = Queue != null && Queue.IsBusy; why = b ? "La coda di conversione sta lavorando: attendere la fine, oppure metterla in pausa o annullarla." : ""; return b; }
         internal void InfoPublic(string m) { Info(m); }
         internal void ErrorPublic(string m) { Error(m); }
         internal bool AskPublic(string m) { return Ask(m); }
@@ -138,7 +142,9 @@ namespace Brs
             TabPage tpDisc = new TabPage("Blu-ray (BDMV)"); tpDisc.Controls.Add(root);
             TabPage tpConv = new TabPage("Converti file video");
             Converter = new ConvPanel(this); tpConv.Controls.Add(Converter);
-            Tabs.TabPages.Add(tpDisc); Tabs.TabPages.Add(tpConv);
+            TabPage tpQueue = new TabPage("Coda di conversione");
+            Queue = new QueuePanel(this, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath)), "coda.json")); tpQueue.Controls.Add(Queue);
+            Tabs.TabPages.Add(tpDisc); Tabs.TabPages.Add(tpConv); Tabs.TabPages.Add(tpQueue);
             Controls.Add(Tabs);
 
             BtnBrowseSource.Click += delegate { using (FolderBrowserDialog d = new FolderBrowserDialog()) { d.Description = "Cartella del disco (che contiene BDMV) o cartella BDMV"; if (d.ShowDialog(this) == DialogResult.OK) TxtSource.Text = d.SelectedPath; } };
@@ -388,6 +394,7 @@ namespace Brs
 
         void StartWorker(string kind, Func<CancelFlag, JobState, object> work)
         {
+            string why; if (QueueBusy(out why)) { statusLabel.Text = why; Error(why); return; }
             cancel = new CancelFlag(); state = new JobState();
             workerKind = kind; workerDone = false; workerResult = null; workerError = null;
             CancelFlag c = cancel; JobState st = state;
@@ -522,9 +529,11 @@ namespace Brs
 
         void OnClosing(object sender, FormClosingEventArgs e)
         {
-            bool conv = Converter != null && Converter.IsBusy;
-            if (!IsBusy && !conv) return;
-            if (!Ask("Un'operazione e' in corso. Annullarla e chiudere?")) { e.Cancel = true; return; }
+            bool conv = Converter != null && Converter.IsBusy, queue = Queue != null && Queue.IsBusy;
+            if (!IsBusy && !conv && !queue) return;
+            // se Windows si sta spegnendo non si aspetta una risposta: la coda riprendera' al prossimo avvio
+            if (e.CloseReason != CloseReason.WindowsShutDown && !Ask("Un'operazione e' in corso. Annullarla e chiudere?" + (queue ? " La coda resta salvata e potra' riprendere." : ""))) { e.Cancel = true; return; }
+            if (queue) Queue.CancelAndWait(30000);
             if (conv) Converter.CancelAndWait(15000);
             if (!IsBusy) return;
             cancel.Cancel();

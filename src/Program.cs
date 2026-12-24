@@ -2,6 +2,7 @@
 // Opzioni: --settings <file.json>  impostazioni alternative
 //          --smoke-test <file.txt> apre la finestra, la chiude appena mostrata e scrive l'esito nel file indicato
 //          --verifica-copia <report> <copia.mkv>   confronto di una copia con il report originale
+//          --riprendi-coda         apre la finestra e riprende da sola la coda salvata
 //          --analizza-file <file> / --converti <file> --preset ... --destinazione ...   convertitore di file video
 using System;
 using System.IO;
@@ -120,11 +121,12 @@ namespace Brs
                 return result.ExitCode;
             }
             if (args.Length > 0 && (args[0] == "--converti" || args[0] == "--analizza-file")) return ConvertCli(args);
-            string settingsPath = Settings.DefaultPath, smokeOut = null, ffUser = null;
+            string settingsPath = Settings.DefaultPath, smokeOut = null, ffUser = null; bool resumeQueue = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--settings" && i + 1 < args.Length) settingsPath = Path.GetFullPath(args[++i]);
                 else if (args[i] == "--smoke-test" && i + 1 < args.Length) smokeOut = Path.GetFullPath(args[++i]);
+                else if (args[i] == "--riprendi-coda") resumeQueue = true;
                 else if (args[i] == "--ffmpeg-utente" && i + 1 < args.Length) ffUser = args[++i];
             }
             Application.EnableVisualStyles();
@@ -166,6 +168,7 @@ namespace Brs
                         File.WriteAllText(smokeOut, info.Length > 0 ? info : "SMOKE FALLITO: finestra non mostrata", new UTF8Encoding(false));
                         return info.Length > 0 ? 0 : 1;
                     }
+                    if (resumeQueue) { f.Tabs.SelectedIndex = 2; f.Queue.AutoResume = true; }
                     Application.Run(f);
                 }
                 return 0;

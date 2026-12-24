@@ -1220,6 +1220,10 @@ namespace BrsTest
         public static int Main(string[] args)
         {
             Environment.SetEnvironmentVariable("PATH", "");   // nessun programma raggiungibile dal PATH
+            if (args.Length == 2 && args[0] == "--coda-figlio") return QueueChild(args[1]);
+            // --parte i/n: esegue solo una parte dei test, per lanciare piu' processi insieme senza dipendenze tra loro
+            int part = 0, parts = 1;
+            for (int i = 0; i + 1 < args.Length; i++) if (args[i] == "--parte") { string[] f = args[i + 1].Split('/'); part = int.Parse(f[0]) - 1; parts = int.Parse(f[1]); }
             string only = null; bool keep = false;
             for (int i = 0; i < args.Length; i++) { if (args[i] == "--only" && i + 1 < args.Length) only = args[++i]; if (args[i] == "--keep") keep = true; if (args[i] == "--ffmpeg-utente" && i + 1 < args.Length) FfLib.UserDir = args[++i]; }
             BuildDir = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
@@ -1229,7 +1233,7 @@ namespace BrsTest
             if (args.Contains("--kit")) SrcDir = Path.Combine(BuildDir, "_nessun_sorgente_");
             Work = kit ? Path.Combine(Path.GetTempPath(), "BrsAutoTests") : Path.Combine(auto, "tests", "_work");
             if (kit) Console.WriteLine("Modalita' kit: cartella di lavoro " + Work);
-            RunDir = Path.Combine(Work, "run-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            RunDir = Path.Combine(Work, "run-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Process.GetCurrentProcess().Id);
             Directory.CreateDirectory(RunDir);
             Application.EnableVisualStyles();
 
@@ -1315,8 +1319,11 @@ namespace BrsTest
                 Kv("exe-apertura-smoke", T_SmokeExe),
             };
             tests.AddRange(ConvTests());
+            tests.AddRange(QueueTests());
+            int index = 0;
             foreach (var t in tests)
             {
+                if (index++ % parts != part) continue;
                 if (only != null && !only.Split(',').Contains(t.Key)) continue;
                 Stopwatch sw = Stopwatch.StartNew();
                 string err = null, skip = null;
@@ -1332,7 +1339,7 @@ namespace BrsTest
             Console.WriteLine();
             Console.WriteLine("Totale " + (Pass + Fail + Skipped) + ": " + Pass + " PASS, " + Fail + " FAIL, " + Skipped + " SKIP (saltati: NON contano come superati)");
             Dictionary<string, object> sum = new Dictionary<string, object> { { "Data", DateTime.Now.ToString("s") }, { "Build", BuildDir }, { "Totale", Pass + Fail + Skipped }, { "Pass", Pass }, { "Fail", Fail }, { "Skip", Skipped }, { "Test", Results } };
-            File.WriteAllText(Path.Combine(Work, "ultimo-risultati.json"), Json.Write(sum), new UTF8Encoding(true));
+            File.WriteAllText(Path.Combine(Work, parts > 1 ? "ultimo-risultati-" + (part + 1) + "-di-" + parts + ".json" : "ultimo-risultati.json"), Json.Write(sum), new UTF8Encoding(true));
             if (!keep && Fail == 0) { try { Directory.Delete(RunDir, true); } catch { } }
             return Fail == 0 ? 0 : 1;
         }
